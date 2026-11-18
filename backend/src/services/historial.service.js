@@ -2,9 +2,21 @@ import { prisma } from '../config/prisma.js';
 import * as clienteService from './cliente.service.js';
 import { aRespuesta, INCLUIR_SOLICITUD } from './solicitud.service.js';
 
-// Resultado de la cotización por solicitud: { estado, detalle } (aceptada, rechazada o sin_respuesta)
-async function resultadosDeCotizacion(_solicitudIds) {
-  return new Map();
+// Estado de la última cotización de cada solicitud, con su total
+async function resultadosDeCotizacion(solicitudIds) {
+  const cotizaciones = await prisma.cotizacion.findMany({
+    where: { solicitudId: { in: solicitudIds } },
+    orderBy: { createdAt: 'desc' }
+  });
+  const resultados = new Map();
+  for (const cotizacion of cotizaciones) {
+    if (resultados.has(cotizacion.solicitudId)) continue;
+    resultados.set(cotizacion.solicitudId, {
+      estado: cotizacion.estado,
+      detalle: `Total cotizado: $${cotizacion.total.toLocaleString('es-CL')}`
+    });
+  }
+  return resultados;
 }
 
 // Todas las solicitudes y eventos del cliente, con sus cambios y lo que se aplicó
