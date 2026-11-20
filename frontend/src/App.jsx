@@ -6,6 +6,7 @@ import CambiosPage from './pages/CambiosPage.jsx';
 import ClientesPage from './pages/ClientesPage.jsx';
 import CotizacionesPage from './pages/CotizacionesPage.jsx';
 import HistorialPage from './pages/HistorialPage.jsx';
+import TiposEventoPage from './pages/TiposEventoPage.jsx';
 import ServiciosPage from './pages/ServiciosPage.jsx';
 import SolicitudesPage from './pages/SolicitudesPage.jsx';
 import InventarioPage from './pages/InventarioPage.jsx';
@@ -23,6 +24,7 @@ const SECCIONES = [
   { clave: 'calendario', titulo: 'Calendario', Pagina: CalendarioPage, roles: ['usuario', 'manager', 'admin'] },
   { clave: 'cambios', titulo: 'Cambios', Pagina: CambiosPage, roles: ['usuario', 'manager', 'admin'] },
   { clave: 'historial', titulo: 'Historial', Pagina: HistorialPage, roles: ['usuario', 'admin'] },
+  { clave: 'tipos-evento', titulo: 'Tipos de evento', Pagina: TiposEventoPage, roles: ['usuario', 'admin'] },
   { clave: 'servicios', titulo: 'Servicios', Pagina: ServiciosPage, roles: ['usuario', 'manager', 'admin'] },
   { clave: 'cotizaciones', titulo: 'Cotizaciones', Pagina: CotizacionesPage, roles: ['usuario', 'manager', 'admin'] },
   { clave: 'inventario', titulo: 'Inventario', Pagina: InventarioPage, roles: ['manager', 'admin'] },

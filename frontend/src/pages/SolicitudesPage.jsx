@@ -5,7 +5,7 @@ import EstadoBadge from '../components/EstadoBadge.jsx';
 import ListaCambios from '../components/ListaCambios.jsx';
 import ResultadoDisponibilidad from '../components/ResultadoDisponibilidad.jsx';
 import SelectorLugar, { textoEspacio } from '../components/SelectorLugar.jsx';
-import SelectorTipoEvento from '../components/SelectorTipoEvento.jsx';
+import SelectorTipoEvento, { textoIncluye } from '../components/SelectorTipoEvento.jsx';
 import Antetitulo from '../components/ui/Antetitulo.jsx';
 import Aviso from '../components/ui/Aviso.jsx';
 import Boton from '../components/ui/Boton.jsx';
@@ -19,6 +19,7 @@ import * as cambioService from '../services/cambioService.js';
 import * as clienteService from '../services/clienteService.js';
 import * as solicitudService from '../services/solicitudService.js';
 import * as servicioService from '../services/servicioService.js';
+import * as tipoEventoService from '../services/tipoEventoService.js';
 import { fechaMinima, formatearFecha, formatearHorario } from '../utils/fechas.js';
 import { esProduccion } from '../utils/roles.js';
 
@@ -326,6 +327,7 @@ function DetalleSolicitud({
   onUsarAlternativa,
   onRegistrarCambio
 }) {
+  const { datos: tipos } = useFetch(useCallback(() => tipoEventoService.listar(), []));
   if (!solicitud) {
     return (
       <>
@@ -335,6 +337,7 @@ function DetalleSolicitud({
     );
   }
   const s = solicitud;
+  const incluye = tipos.find((tipo) => tipo.nombre === s.tipoEvento)?.incluye || [];
   const confirmada = s.estado === 'confirmado';
   const puedeRevisarFecha = !confirmada && s.fecha && s.horaInicio && s.horaFin;
   const servicios = s.servicios || [];
@@ -369,6 +372,7 @@ function DetalleSolicitud({
       )}
       <ListaDatos datos={[
         ['Tipo de evento', s.tipoEvento || '—'],
+        ['Incluye del inventario', incluye.length ? textoIncluye(incluye) : null],
         ['Fecha', s.fecha ? formatearFecha(s.fecha) : '—'],
         ['Horario', formatearHorario(s) || '—'],
         ['Cantidad de personas', s.cantidadPersonas ?? '—'],

@@ -389,6 +389,25 @@ async function main() {
     if (resultado.creado) objetosCreados += 1;
   }
 
+  // Lo que incluye cada tipo de evento: [objeto, cantidad]
+  const incluyePorTipo = {
+    Matrimonio: [['Silla plegable de prueba', 100], ['Mesa plegable de prueba', 12], ['Mantel rectangular de prueba', 12], ['Parlante amplificado de prueba', 2]],
+    'Seminario corporativo': [['Silla plegable de prueba', 60], ['Proyector portátil de prueba', 1], ['Micrófono inalámbrico de prueba', 2]],
+    Cumpleaños: [['Silla plegable de prueba', 40], ['Mesa plegable de prueba', 6], ['Vasos desechables de prueba', 80]]
+  };
+  for (const [nombreTipo, objetos] of Object.entries(incluyePorTipo)) {
+    const tipo = await prisma.tipoEvento.findUnique({ where: { nombre: nombreTipo } });
+    for (const [nombreObjeto, cantidad] of objetos) {
+      const objeto = await prisma.inventario.findFirst({ where: { nombre: nombreObjeto } });
+      if (!tipo || !objeto) continue;
+      await prisma.tipoEventoInventario.upsert({
+        where: { tipoEventoId_inventarioId: { tipoEventoId: tipo.id, inventarioId: objeto.id } },
+        update: {},
+        create: { tipoEventoId: tipo.id, inventarioId: objeto.id, cantidad }
+      });
+    }
+  }
+
   const datosVehiculos = [
     { nombre: 'Furgón de carga de prueba', tipo: 'vehiculo', categoria: 'vehiculo', precio: 65000, estado: 'disponible' },
     { nombre: 'Minibús de prueba', tipo: 'vehiculo', categoria: 'vehiculo', precio: 95000, estado: 'disponible' }
