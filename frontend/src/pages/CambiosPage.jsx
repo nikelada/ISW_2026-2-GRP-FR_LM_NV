@@ -102,7 +102,7 @@ export default function CambiosPage({ user, params }) {
 
   return (
     <>
-      <EncabezadoPagina antetitulo="Eventos confirmados" titulo="Cambios solicitados" descripcion="Cambios que piden los clientes a eventos ya confirmados: Producción y Comercial los registra, Gerencia los aprueba o rechaza y después se aplica solo lo aprobado. Si la solicitud aún no está confirmada, se edita en Solicitudes.">
+      <EncabezadoPagina antetitulo="Eventos confirmados" titulo="Cambios solicitados" descripcion="Cambios que piden los clientes a eventos ya confirmados: Producción y Comercial los registra, Gerencia los aprueba o rechaza y después se aplica solo lo aprobado. Al cliente le llega un correo cuando Gerencia decide y cuando se aplica. Si la solicitud aún no está confirmada, se edita en Solicitudes.">
         {produccion && (
           <Boton onClick={() => { setNuevo(true); setSeleccionadoId(null); setAviso(null); }}>
             <span>Registrar cambio</span><span aria-hidden="true">+</span>

@@ -6,7 +6,7 @@ import { aRespuesta as aRespuestaServicio, INCLUIR_SERVICIO } from './servicio.s
 import { asegurarTipoEvento } from './tipoEvento.service.js';
 
 // Información obligatoria para que la solicitud quede registrada.
-const CAMPOS_OBLIGATORIOS = [
+export const CAMPOS_OBLIGATORIOS = [
   { campo: 'tipoEvento', etiqueta: 'Tipo de evento' },
   { campo: 'fecha', etiqueta: 'Fecha' },
   { campo: 'horaInicio', etiqueta: 'Hora de inicio' },

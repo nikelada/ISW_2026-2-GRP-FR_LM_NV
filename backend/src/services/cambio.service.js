@@ -2,6 +2,7 @@ import { prisma } from '../config/prisma.js';
 import { crearConCodigo } from '../utils/codigo.js';
 import { asegurarFechaLibre, buscarConflictos } from './calendario.service.js';
 import { aFecha, aHora, asegurarFechaNoPasada, lugarDeEspacio, obtenerPorId as obtenerEvento } from './solicitud.service.js';
+import { avisarAplicado, avisarRevision } from './avisoCliente.service.js';
 import { asegurarTipoEvento } from './tipoEvento.service.js';
 
 const FACTORES = ['revisionRecursos', 'revisionAnticipacion', 'revisionCosto', 'revisionOtrosEventos'];
@@ -84,7 +85,7 @@ export async function registrar({ solicitudId, cambios, motivo }, usuario) {
 }
 
 // Gerencia aprueba o rechaza. Para aprobar tiene que marcar los 4 factores.
-// Si se rechaza, el evento queda igual.
+// Si se rechaza, el evento queda igual. Al cliente le llega un correo con la decisión
 export async function revisar(id, { decision, ...factores }, usuario) {
   const cambio = await obtenerPorId(id);
   if (cambio.estado !== 'pendiente') throw httpError(409, 'Este cambio ya fue revisado.');
@@ -101,7 +102,10 @@ export async function revisar(id, { decision, ...factores }, usuario) {
       revisadoEn: new Date()
     }
   });
-  return conDetalle(revisado);
+  const detalle = await conDetalle(revisado);
+  // El correo se manda sin esperar la respuesta
+  avisarRevision(detalle);
+  return detalle;
 }
 
 // Aplica solo lo que aprobó gerencia. Si cambia fecha u hora se revisa de nuevo que no
@@ -137,5 +141,7 @@ export async function aplicar(id, usuario) {
     }),
     prisma.solicitudCambio.update({ where: { id }, data: { aplicadoPor: usuario.name, aplicadoEn: new Date() } })
   ]);
-  return obtenerPorId(id);
+  const aplicado = await obtenerPorId(id);
+  avisarAplicado(aplicado);
+  return aplicado;
 }
