@@ -142,7 +142,9 @@ export default function CambiosPage({ user, params }) {
 
 // Formulario para registrar lo que el cliente pidió cambiar
 function NuevoCambio({ eventoInicial, onCancelar, onRegistrado }) {
-  const { datos: eventos } = useFetch(useCallback(() => solicitudService.listar('confirmado'), []));
+  const { datos: confirmados } = useFetch(useCallback(() => solicitudService.listar('confirmado'), []));
+  // Los cerrados ya no se modifican
+  const eventos = confirmados.filter((e) => !e.cerrado);
   const [eventoId, setEventoId] = useState(eventoInicial);
   const [seleccion, setSeleccion] = useState({});
   const [valores, setValores] = useState({});
@@ -184,7 +186,7 @@ function NuevoCambio({ eventoInicial, onCancelar, onRegistrado }) {
             {eventos.map((e) => <option key={e.id} value={e.id}>{e.cliente.nombre} · {formatearFecha(e.fecha)} · {formatearHorario(e)}</option>)}
           </select>
         </Campo>
-        <p className="text-xs text-stone-500">Solo aparecen eventos confirmados. Las solicitudes sin confirmar se editan en Solicitudes.</p>
+        <p className="text-xs text-stone-500">Solo aparecen eventos confirmados que no estén cerrados. Las solicitudes sin confirmar se editan en Solicitudes.</p>
         {evento && (
           <>
             <p className="text-xs text-stone-500">Marca los datos que el cliente quiere cambiar e indica el nuevo valor.</p>
@@ -298,7 +300,12 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
         ['Aplicado por', cambio.aplicadoPor ? `${cambio.aplicadoPor} · ${fechaHora(cambio.aplicadoEn)}` : null]
       ]} />
 
-      {cambio.estado === 'aprobado' && !cambio.aplicadoEn && (
+      {evento.cerrado && cambio.estado !== 'rechazado' && !cambio.aplicadoEn && (
+        <Aviso tipo="warning" titulo="Evento cerrado">
+          <p>El evento ya no se puede modificar, así que este cambio no se puede aprobar ni aplicar.</p>
+        </Aviso>
+      )}
+      {cambio.estado === 'aprobado' && !cambio.aplicadoEn && !evento.cerrado && (
         <Aviso tipo="warning" titulo="Pendiente de aplicar">
           <p>Gerencia aprobó este cambio. Falta aplicarlo al evento.</p>
         </Aviso>
@@ -332,7 +339,7 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
               })}
               <p className="text-xs text-stone-500">Para aprobar, los cuatro factores deben estar revisados.</p>
               <div className="flex gap-2.5">
-                <Boton className="flex-1" disabled={!todosRevisados || procesando} onClick={() => revisar('aprobar')}><span>Aprobar</span><span aria-hidden="true">✓</span></Boton>
+                <Boton className="flex-1" disabled={!todosRevisados || procesando || evento.cerrado} onClick={() => revisar('aprobar')}><span>Aprobar</span><span aria-hidden="true">✓</span></Boton>
                 <Boton variante="secundario" disabled={procesando} onClick={() => revisar('rechazar')}>Rechazar</Boton>
               </div>
             </div>
@@ -342,7 +349,7 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
         </>
       )}
 
-      {cambio.estado === 'aprobado' && !cambio.aplicadoEn && produccion && (
+      {cambio.estado === 'aprobado' && !cambio.aplicadoEn && !evento.cerrado && produccion && (
         <>
           <ResultadoDisponibilidad resultado={resultado} />
           <Boton className="w-full" disabled={procesando} onClick={aplicar}><span>Aplicar datos aprobados al evento</span><span aria-hidden="true">→</span></Boton>

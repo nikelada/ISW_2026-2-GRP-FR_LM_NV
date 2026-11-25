@@ -357,7 +357,11 @@ function DetalleSolicitud({
       <h2 className="mb-2 text-xl font-bold">{s.cliente.nombre}</h2>
       <div className="mb-4" data-estado-detalle><EstadoBadge estado={s.estado} fechaHabilitada={s.fechaHabilitada} /></div>
       {aviso && <Aviso tipo={aviso.tipo}><p>{aviso.texto}</p></Aviso>}
-      {confirmada ? (
+      {s.cerrado ? (
+        <Aviso tipo="success" titulo="Evento cerrado">
+          <p>Gerencia aprobó el cierre, así que ya no se puede modificar.</p>
+        </Aviso>
+      ) : confirmada ? (
         <Aviso tipo="success" titulo="Evento confirmado: ya no se edita">
           <p>Cualquier cambio que pida el cliente se registra en Cambios y lo aprueba Gerencia.</p>
         </Aviso>
@@ -461,7 +465,7 @@ function DetalleSolicitud({
           <Boton onClick={onEditar}><span>{s.faltantes.length ? 'Completar información' : 'Editar solicitud'}</span><span aria-hidden="true">→</span></Boton>
         )}
         {puedeRevisarFecha && <Boton variante="secundario" onClick={onRevisarFecha}>Revisar y habilitar la fecha</Boton>}
-        {puedeEditar && confirmada && (
+        {puedeEditar && confirmada && !s.cerrado && (
           <Boton onClick={onRegistrarCambio}><span>Registrar cambio</span><span aria-hidden="true">→</span></Boton>
         )}
         {puedeEditar && !confirmada && (

@@ -21,6 +21,7 @@ const ESTADOS = ['pendiente', 'registrada', 'confirmado'];
 export const INCLUIR_SOLICITUD = {
   cliente: { select: { id: true, nombre: true } },
   espacio: true,
+  cierre: { select: { estado: true } },
   servicios: {
     include: {
       servicio: { include: INCLUIR_SERVICIO },
@@ -62,7 +63,7 @@ function calcularEstado(datos) {
   return camposFaltantes(datos).length ? 'pendiente' : 'registrada';
 }
 
-export function aRespuesta(solicitud) {
+export function aRespuesta({ cierre, ...solicitud }) {
   const servicios = (solicitud.servicios || [])
     .map(({ servicio, versionServicio }) => {
       const { versionActiva, ...datosServicio } = aRespuestaServicio(servicio);
@@ -70,6 +71,8 @@ export function aRespuesta(solicitud) {
     });
   const respuesta = {
     ...solicitud,
+    // Cerrado es cuando Gerencia aprobó el cierre
+    ...(cierre !== undefined && { cerrado: cierre?.estado === 'aprobado' }),
     servicios,
     fecha: textoFecha(solicitud.fecha),
     horaInicio: textoHora(solicitud.horaInicio),

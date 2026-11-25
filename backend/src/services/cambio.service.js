@@ -20,6 +20,10 @@ function aColumna(campo, valor) {
   return valor;
 }
 
+function asegurarEventoAbierto(evento) {
+  if (evento.cerrado) throw httpError(409, 'El evento ya está cerrado y no se puede modificar.');
+}
+
 const cambiaHorario = (cambios) => CAMPOS_HORARIO.some((campo) => campo in cambios);
 
 // Cómo quedaría el evento con el cambio
@@ -66,6 +70,7 @@ export async function registrar({ solicitudId, cambios, motivo }, usuario) {
   if (evento.estado !== 'confirmado') {
     throw httpError(409, 'Solo los eventos confirmados se modifican con una solicitud de cambio; la solicitud aún puede editarse directamente.');
   }
+  asegurarEventoAbierto(evento);
   // Si es un espacio, el lugar es su nombre
   if (cambios.espacioId) cambios = { ...cambios, lugar: await lugarDeEspacio(cambios.espacioId) };
   else if ('espacioId' in cambios && !cambios.lugar) throw httpError(400, 'Revisa los datos del cambio.', { errores: { lugar: 'Indica el nuevo lugar.' } });
@@ -89,6 +94,7 @@ export async function registrar({ solicitudId, cambios, motivo }, usuario) {
 export async function revisar(id, { decision, ...factores }, usuario) {
   const cambio = await obtenerPorId(id);
   if (cambio.estado !== 'pendiente') throw httpError(409, 'Este cambio ya fue revisado.');
+  if (decision === 'aprobar') asegurarEventoAbierto(cambio.evento);
   if (decision === 'aprobar' && !FACTORES.every((factor) => factores[factor])) {
     throw httpError(400, 'Para aprobar, Gerencia debe marcar como revisados los cuatro factores.');
   }
@@ -119,6 +125,7 @@ export async function aplicar(id, usuario) {
 
   const { evento } = cambio;
   if (evento.estado !== 'confirmado') throw httpError(409, 'El evento ya no está confirmado.');
+  asegurarEventoAbierto(evento);
   const nuevo = eventoConCambios(evento, cambio.cambios);
   if (nuevo.horaFin <= nuevo.horaInicio) throw httpError(409, 'Con los datos actuales del evento, el horario aprobado no es válido.');
   if (cambiaHorario(cambio.cambios)) await asegurarFechaLibre(nuevo);
