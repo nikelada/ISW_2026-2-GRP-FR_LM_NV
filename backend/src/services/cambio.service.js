@@ -93,8 +93,9 @@ export async function revisar(id, { decision, ...factores }, usuario) {
     throw httpError(400, 'Para aprobar, Gerencia debe marcar como revisados los cuatro factores.');
   }
 
-  const revisado = await prisma.solicitudCambio.update({
-    where: { id },
+  // Solo si sigue pendiente
+  const { count } = await prisma.solicitudCambio.updateMany({
+    where: { id, estado: 'pendiente' },
     data: {
       ...factores,
       estado: decision === 'aprobar' ? 'aprobado' : 'rechazado',
@@ -102,7 +103,8 @@ export async function revisar(id, { decision, ...factores }, usuario) {
       revisadoEn: new Date()
     }
   });
-  const detalle = await conDetalle(revisado);
+  if (!count) throw httpError(409, 'Este cambio ya fue revisado.');
+  const detalle = await obtenerPorId(id);
   // El correo se manda sin esperar la respuesta
   avisarRevision(detalle);
   return detalle;
@@ -124,12 +126,18 @@ export async function aplicar(id, usuario) {
   const campos = Object.keys(cambio.cambios);
   // El id del espacio no va al historial, ahí basta con el lugar
   const camposHistorial = campos.filter((campo) => campo !== 'espacioId');
-  await prisma.$transaction([
-    prisma.solicitud.update({
+  await prisma.$transaction(async (transaction) => {
+    // Va primero para que no se aplique dos veces
+    const { count } = await transaction.solicitudCambio.updateMany({
+      where: { id, estado: 'aprobado', aplicadoEn: null },
+      data: { aplicadoPor: usuario.name, aplicadoEn: new Date() }
+    });
+    if (!count) throw httpError(409, 'Este cambio ya fue aplicado.');
+    await transaction.solicitud.update({
       where: { id: evento.id },
       data: Object.fromEntries(campos.map((campo) => [campo, aColumna(campo, cambio.cambios[campo])]))
-    }),
-    prisma.historialEvento.createMany({
+    });
+    await transaction.historialEvento.createMany({
       data: camposHistorial.map((campo) => ({
         solicitudId: evento.id,
         cambioId: id,
@@ -138,9 +146,8 @@ export async function aplicar(id, usuario) {
         valorNuevo: String(cambio.cambios[campo]),
         usuario: usuario.name
       }))
-    }),
-    prisma.solicitudCambio.update({ where: { id }, data: { aplicadoPor: usuario.name, aplicadoEn: new Date() } })
-  ]);
+    });
+  });
   const aplicado = await obtenerPorId(id);
   avisarAplicado(aplicado);
   return aplicado;

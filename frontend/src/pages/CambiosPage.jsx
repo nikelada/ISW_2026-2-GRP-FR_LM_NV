@@ -227,6 +227,7 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
   const [factores, setFactores] = useState(Object.fromEntries(FACTORES.map(({ clave }) => [clave, false])));
   const [error, setError] = useState('');
   const [resultado, setResultado] = useState(null);
+  const [procesando, setProcesando] = useState(false);
   const todosRevisados = FACTORES.every(({ clave }) => factores[clave]);
   const { evento } = cambio;
   // Lo que tenía el evento antes de aplicar el cambio
@@ -234,6 +235,7 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
 
   async function revisar(decision) {
     setError('');
+    setProcesando(true);
     try {
       const revisado = await cambioService.revisar(cambio.id, { decision, ...factores });
       onTerminar(revisado, decision === 'aprobar'
@@ -241,17 +243,22 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
         : 'Cambio rechazado: el evento mantiene su información actual.');
     } catch (e) {
       setError(e.message);
+    } finally {
+      setProcesando(false);
     }
   }
 
   async function aplicar() {
     setError('');
     setResultado(null);
+    setProcesando(true);
     try {
       onTerminar(await cambioService.aplicar(cambio.id), 'Evento actualizado con los datos aprobados; la modificación quedó en su historial.');
     } catch (e) {
       if (e.data?.conflictos) setResultado(e.data);
       else setError(e.message);
+    } finally {
+      setProcesando(false);
     }
   }
 
@@ -325,8 +332,8 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
               })}
               <p className="text-xs text-stone-500">Para aprobar, los cuatro factores deben estar revisados.</p>
               <div className="flex gap-2.5">
-                <Boton className="flex-1" disabled={!todosRevisados} onClick={() => revisar('aprobar')}><span>Aprobar</span><span aria-hidden="true">✓</span></Boton>
-                <Boton variante="secundario" onClick={() => revisar('rechazar')}>Rechazar</Boton>
+                <Boton className="flex-1" disabled={!todosRevisados || procesando} onClick={() => revisar('aprobar')}><span>Aprobar</span><span aria-hidden="true">✓</span></Boton>
+                <Boton variante="secundario" disabled={procesando} onClick={() => revisar('rechazar')}>Rechazar</Boton>
               </div>
             </div>
           ) : (
@@ -338,7 +345,7 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
       {cambio.estado === 'aprobado' && !cambio.aplicadoEn && produccion && (
         <>
           <ResultadoDisponibilidad resultado={resultado} />
-          <Boton className="w-full" onClick={aplicar}><span>Aplicar datos aprobados al evento</span><span aria-hidden="true">→</span></Boton>
+          <Boton className="w-full" disabled={procesando} onClick={aplicar}><span>Aplicar datos aprobados al evento</span><span aria-hidden="true">→</span></Boton>
         </>
       )}
     </>
