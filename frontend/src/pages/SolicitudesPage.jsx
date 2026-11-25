@@ -23,6 +23,15 @@ import * as tipoEventoService from '../services/tipoEventoService.js';
 import { fechaMinima, formatearFecha, formatearHorario } from '../utils/fechas.js';
 import { esProduccion } from '../utils/roles.js';
 
+// Lo que pasa con la solicitud después de guardarla
+function textoGuardada({ codigo, faltantes, fechaHabilitada }) {
+  // Cuáles faltan se ve en la lista del detalle
+  const faltan = faltantes.length === 1 ? 'Falta 1 dato' : `Faltan ${faltantes.length} datos`;
+  if (faltantes.length) return `Solicitud ${codigo} guardada como pendiente. ${faltan} para registrarla.`;
+  if (!fechaHabilitada) return `Solicitud ${codigo} guardada y registrada. Ahora hay que revisar y habilitar la fecha.`;
+  return `Solicitud ${codigo} guardada y registrada, con la fecha habilitada.`;
+}
+
 const VACIO = { clienteId: '', tipoEvento: '', fecha: '', horaInicio: '', horaFin: '', cantidadPersonas: '', lugar: '', espacioId: '', requerimientosTecnicos: '' };
 
 const formatoPrecio = new Intl.NumberFormat('es-CL', {
@@ -155,7 +164,7 @@ export default function SolicitudesPage({ user, params, onNavegar }) {
       setSeleccionada(guardada);
       setModo('detalle');
       setErrores({});
-      setAviso({ tipo: 'success', texto: `Solicitud ${guardada.codigo} guardada.` });
+      setAviso({ tipo: 'success', texto: textoGuardada(guardada) });
       limpiarParametros();
       recargar();
     } catch (e) {
