@@ -151,6 +151,7 @@ function NuevoCambio({ eventoInicial, onCancelar, onRegistrado }) {
   const [motivo, setMotivo] = useState('');
   const [errores, setErrores] = useState({});
   const [error, setError] = useState('');
+  const [registrando, setRegistrando] = useState(false);
   const evento = eventos.find((e) => e.id === Number(eventoId));
 
   // Al elegir el evento se cargan sus valores actuales
@@ -162,6 +163,7 @@ function NuevoCambio({ eventoInicial, onCancelar, onRegistrado }) {
 
   async function registrar(event) {
     event.preventDefault();
+    setRegistrando(true);
     setError('');
     setErrores({});
     const cambios = Object.fromEntries(Object.keys(seleccion).filter((campo) => seleccion[campo]).map((campo) => [campo, valores[campo]]));
@@ -171,6 +173,7 @@ function NuevoCambio({ eventoInicial, onCancelar, onRegistrado }) {
     } catch (e) {
       setErrores(e.data?.errores || {});
       setError(e.message);
+      setRegistrando(false);
     }
   }
 
@@ -217,7 +220,7 @@ function NuevoCambio({ eventoInicial, onCancelar, onRegistrado }) {
           </>
         )}
         <div className="flex gap-2.5">
-          <Boton type="submit" className="flex-1" disabled={!evento}><span>Registrar cambio</span><span aria-hidden="true">→</span></Boton>
+          <Boton type="submit" className="flex-1" disabled={!evento || registrando}><span>Registrar cambio</span><span aria-hidden="true">→</span></Boton>
           <Boton variante="secundario" onClick={onCancelar}>Cancelar</Boton>
         </div>
       </form>
