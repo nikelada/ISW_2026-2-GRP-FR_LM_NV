@@ -19,7 +19,6 @@ import * as cambioService from '../services/cambioService.js';
 import * as clienteService from '../services/clienteService.js';
 import * as solicitudService from '../services/solicitudService.js';
 import * as servicioService from '../services/servicioService.js';
-import * as tipoEventoService from '../services/tipoEventoService.js';
 import { fechaMinima, formatearFecha, formatearHorario } from '../utils/fechas.js';
 import { esProduccion } from '../utils/roles.js';
 
@@ -292,7 +291,7 @@ export default function SolicitudesPage({ user, params, onNavegar }) {
                     {clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}{c.rut ? ` · ${c.rut}` : ''}</option>)}
                   </select>
                 </Campo>
-                <SelectorTipoEvento etiqueta="Tipo de evento" error={errores.tipoEvento} value={form.tipoEvento} onChange={(tipoEvento) => setForm((actual) => ({ ...actual, tipoEvento }))} />
+                <SelectorTipoEvento etiqueta="Tipo de evento" guardado={modo === 'editar' ? seleccionada : null} error={errores.tipoEvento} value={form.tipoEvento} onChange={(tipoEvento) => setForm((actual) => ({ ...actual, tipoEvento }))} />
                 <Campo etiqueta="Fecha" error={errores.fecha}><input type="date" min={fechaMinima()} {...campo('fecha')} /></Campo>
                 <div className="grid grid-cols-2 gap-3">
                   <Campo etiqueta="Hora de inicio" error={errores.horaInicio}><input type="time" {...campo('horaInicio')} /></Campo>
@@ -336,7 +335,6 @@ function DetalleSolicitud({
   onUsarAlternativa,
   onRegistrarCambio
 }) {
-  const { datos: tipos } = useFetch(useCallback(() => tipoEventoService.listar(), []));
   if (!solicitud) {
     return (
       <>
@@ -346,7 +344,6 @@ function DetalleSolicitud({
     );
   }
   const s = solicitud;
-  const incluye = tipos.find((tipo) => tipo.nombre === s.tipoEvento)?.incluye || [];
   const confirmada = s.estado === 'confirmado';
   const puedeRevisarFecha = !confirmada && s.fecha && s.horaInicio && s.horaFin;
   const servicios = s.servicios || [];
@@ -385,7 +382,7 @@ function DetalleSolicitud({
       )}
       <ListaDatos datos={[
         ['Tipo de evento', s.tipoEvento || '—'],
-        ['Incluye del inventario', incluye.length ? textoIncluye(incluye) : null],
+        ['Incluye del inventario', s.incluye.length ? textoIncluye(s.incluye) : null],
         ['Fecha', s.fecha ? formatearFecha(s.fecha) : '—'],
         ['Horario', formatearHorario(s) || '—'],
         ['Cantidad de personas', s.cantidadPersonas ?? '—'],

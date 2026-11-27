@@ -3,7 +3,7 @@ import { crearConCodigo } from '../utils/codigo.js';
 import { asegurarFechaLibre, buscarConflictos } from './calendario.service.js';
 import { aFecha, aHora, asegurarFechaNoPasada, lugarDeEspacio, obtenerPorId as obtenerEvento } from './solicitud.service.js';
 import { avisarAplicado, avisarRevision } from './avisoCliente.service.js';
-import { asegurarTipoEvento } from './tipoEvento.service.js';
+import { asegurarTipoEvento, copiarInventario } from './tipoEvento.service.js';
 
 const FACTORES = ['revisionRecursos', 'revisionAnticipacion', 'revisionCosto', 'revisionOtrosEventos'];
 const ESTADOS = ['pendiente', 'aprobado', 'rechazado'];
@@ -131,6 +131,8 @@ export async function aplicar(id, usuario) {
   if (cambiaHorario(cambio.cambios)) await asegurarFechaLibre(nuevo);
 
   const campos = Object.keys(cambio.cambios);
+  // Si cambió el tipo de evento, el evento queda con lo que incluye el nuevo
+  const incluye = 'tipoEvento' in cambio.cambios && { deleteMany: {}, create: await copiarInventario(cambio.cambios.tipoEvento) };
   // El id del espacio no va al historial, ahí basta con el lugar
   const camposHistorial = campos.filter((campo) => campo !== 'espacioId');
   await prisma.$transaction(async (transaction) => {
@@ -142,7 +144,10 @@ export async function aplicar(id, usuario) {
     if (!count) throw httpError(409, 'Este cambio ya fue aplicado.');
     await transaction.solicitud.update({
       where: { id: evento.id },
-      data: Object.fromEntries(campos.map((campo) => [campo, aColumna(campo, cambio.cambios[campo])]))
+      data: {
+        ...Object.fromEntries(campos.map((campo) => [campo, aColumna(campo, cambio.cambios[campo])])),
+        ...(incluye && { incluye })
+      }
     });
     await transaction.historialEvento.createMany({
       data: camposHistorial.map((campo) => ({

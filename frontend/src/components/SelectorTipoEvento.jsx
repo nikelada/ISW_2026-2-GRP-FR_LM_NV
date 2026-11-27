@@ -10,7 +10,8 @@ const NUEVO = '__nuevo__';
 export const textoIncluye = (incluye) => incluye.map((objeto) => `${objeto.cantidad} × ${objeto.nombre}`).join('\n');
 
 // Lista de tipos de evento, con opción de agregar uno nuevo
-export default function SelectorTipoEvento({ etiqueta, name = 'tipoEvento', value, onChange, error }) {
+// guardado es la solicitud, para mostrar su copia
+export default function SelectorTipoEvento({ etiqueta, name = 'tipoEvento', value, onChange, error, guardado }) {
   const { datos: tipos, recargar } = useFetch(useCallback(() => tipoEventoService.listar(), []));
   const [creando, setCreando] = useState(false);
   const [nombre, setNombre] = useState('');
@@ -19,6 +20,7 @@ export default function SelectorTipoEvento({ etiqueta, name = 'tipoEvento', valu
   // Si el tipo actual no está en la lista, igual se muestra
   const opciones = value && !tipos.some((t) => t.nombre === value) ? [...tipos, { id: 'actual', nombre: value }] : tipos;
   const elegido = !creando && tipos.find((t) => t.nombre === value);
+  const incluye = guardado?.tipoEvento === value && guardado?.incluye.length ? guardado.incluye : elegido?.incluye;
 
   function elegir(valor) {
     if (valor === NUEVO) {
@@ -67,8 +69,8 @@ export default function SelectorTipoEvento({ etiqueta, name = 'tipoEvento', valu
       </Campo>
       {elegido && (
         <p className="whitespace-pre-line rounded-md bg-stone-50 px-2.5 py-2 text-xs text-stone-600" aria-label="Incluye del inventario">
-          {elegido.incluye.length
-            ? `Incluye del inventario:\n${textoIncluye(elegido.incluye)}`
+          {incluye.length
+            ? `Incluye del inventario:\n${textoIncluye(incluye)}`
             : 'Este tipo todavía no tiene objetos del inventario. Se eligen en Tipos de evento.'}
         </p>
       )}

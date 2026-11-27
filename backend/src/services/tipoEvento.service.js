@@ -57,6 +57,13 @@ export async function actualizarInventario(id, items) {
   return aRespuesta(actualizado);
 }
 
+// Lo que incluye un tipo, para copiarlo en la solicitud
+export async function copiarInventario(nombre) {
+  if (!nombre) return [];
+  const tipo = await prisma.tipoEvento.findUnique({ where: { nombre }, include: INCLUIR_INVENTARIO });
+  return (tipo?.inventario ?? []).map(({ cantidad, inventario }) => ({ nombre: inventario.nombre, cantidad }));
+}
+
 // La solicitud y los cambios solo aceptan tipos de la lista
 export async function asegurarTipoEvento(nombre) {
   if (!nombre) return;

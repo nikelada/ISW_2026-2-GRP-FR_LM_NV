@@ -69,7 +69,7 @@ export default function TiposEventoPage() {
       <EncabezadoPagina
         antetitulo="Solicitudes"
         titulo="Tipos de evento"
-        descripcion="Cada tipo de evento indica qué objetos del inventario incluye. Al elegir el tipo en una solicitud se muestra esa lista."
+        descripcion="Cada tipo de evento indica qué objetos del inventario incluye. Al elegir el tipo, la solicitud guarda su propia copia, así que editar la lista no cambia las que ya la tienen."
       />
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_420px]">
         <Panel>

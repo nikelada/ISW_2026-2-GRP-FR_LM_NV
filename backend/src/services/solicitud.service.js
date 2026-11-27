@@ -3,7 +3,7 @@ import { crearConCodigo } from '../utils/codigo.js';
 import { fechaActual } from '../utils/fecha.js';
 import * as clienteService from './cliente.service.js';
 import { aRespuesta as aRespuestaServicio, INCLUIR_SERVICIO } from './servicio.service.js';
-import { asegurarTipoEvento } from './tipoEvento.service.js';
+import { asegurarTipoEvento, copiarInventario } from './tipoEvento.service.js';
 
 // Información obligatoria para que la solicitud quede registrada.
 export const CAMPOS_OBLIGATORIOS = [
@@ -22,6 +22,7 @@ export const INCLUIR_SOLICITUD = {
   cliente: { select: { id: true, nombre: true } },
   espacio: true,
   cierre: { select: { estado: true } },
+  incluye: { select: { nombre: true, cantidad: true }, orderBy: { nombre: 'asc' } },
   servicios: {
     include: {
       servicio: { include: INCLUIR_SERVICIO },
@@ -150,7 +151,8 @@ export async function crear(datos) {
   await asegurarClienteRegistrado(datos.clienteId);
   await asegurarTipoEvento(datos.tipoEvento);
   if (datos.espacioId) datos.lugar = await lugarDeEspacio(datos.espacioId);
-  const creada = await crearConCodigo(prisma.solicitud, 'SOL', { data: aDatos(datos), include: INCLUIR_SOLICITUD });
+  const incluye = { create: await copiarInventario(datos.tipoEvento) };
+  const creada = await crearConCodigo(prisma.solicitud, 'SOL', { data: { ...aDatos(datos), incluye }, include: INCLUIR_SOLICITUD });
   return aRespuesta(creada);
 }
 
@@ -167,6 +169,10 @@ export async function actualizar(id, datos) {
   if (datos.espacioId) datos.lugar = datos.espacioId === actual.espacioId ? actual.lugar : await lugarDeEspacio(datos.espacioId);
 
   const data = aDatos(datos, actual.servicios);
+  // Se copia de nuevo si cambió el tipo o si antes no incluía nada
+  if (datos.tipoEvento !== actual.tipoEvento || !actual.incluye.length) {
+    data.incluye = { deleteMany: {}, create: await copiarInventario(datos.tipoEvento) };
+  }
   // Si cambió la fecha u hora hay que volver a revisar la disponibilidad
   if (datos.fecha !== actual.fecha || datos.horaInicio !== actual.horaInicio || datos.horaFin !== actual.horaFin) {
     data.fechaHabilitada = false;

@@ -554,6 +554,15 @@ async function main() {
     cambiosCreados += cambios.length;
   }
 
+  // Copia para las solicitudes que no la tienen
+  const sinIncluye = await prisma.solicitud.findMany({
+    where: { tipoEvento: { not: null }, incluye: { none: {} } },
+    include: { tipo: { include: { inventario: { include: { inventario: true } } } } }
+  });
+  await prisma.solicitudInventario.createMany({
+    data: sinIncluye.flatMap(({ id, tipo }) => tipo.inventario.map(({ cantidad, inventario }) => ({ solicitudId: id, nombre: inventario.nombre, cantidad })))
+  });
+
   const eventoOperacionesDemo = await prisma.solicitud.findFirst({
     where: {
       clienteId: clientes.get('camila.rojas@example.com').id,

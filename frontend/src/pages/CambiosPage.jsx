@@ -200,7 +200,7 @@ function NuevoCambio({ eventoInicial, onCancelar, onRegistrado }) {
                   <span>{etiqueta}</span>
                 </label>
                 {seleccion[campo] && tipo === 'tipoEvento' && (
-                  <SelectorTipoEvento name={campo} error={errores[campo]} value={valores[campo]} onChange={(valor) => setValores((actual) => ({ ...actual, [campo]: valor }))} />
+                  <SelectorTipoEvento name={campo} guardado={evento} error={errores[campo]} value={valores[campo]} onChange={(valor) => setValores((actual) => ({ ...actual, [campo]: valor }))} />
                 )}
                 {seleccion[campo] && tipo === 'lugar' && (
                   <SelectorLugar error={errores[campo]} espacioId={valores.espacioId} lugar={valores.lugar} onChange={(valor) => setValores((actual) => ({ ...actual, ...valor }))} />

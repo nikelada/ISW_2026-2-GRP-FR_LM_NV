@@ -80,6 +80,8 @@ model Solicitud {
   requerimientosTecnicos String?             @db.Text
   // servicios adicionales (del catálogo)
   servicios              SolicitudServicio[]
+  // copia de lo que incluía su tipo de evento
+  incluye                SolicitudInventario[]
   reservasInventario    ReservaInventario[]
   reservasRecursos       ReservaRecurso[]
   personalAsignado       PersonalEvento[]
@@ -122,6 +124,18 @@ model TipoEventoInventario {
   @@id([tipoEventoId, inventarioId])
   @@index([inventarioId])
   @@map("tipos_evento_inventario")
+}
+
+// Copia de lo que incluía el tipo al elegirlo
+model SolicitudInventario {
+  id          Int       @id @default(autoincrement())
+  solicitudId Int
+  nombre      String    @db.VarChar(150)
+  cantidad    Int
+  solicitud   Solicitud @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+
+  @@index([solicitudId])
+  @@map("solicitudes_inventario")
 }
 
 model Inventario {
