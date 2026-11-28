@@ -171,7 +171,7 @@ async function obtenerFirmasSolicitudes() {
 async function crearSolicitudConServicios(datos, servicios) {
   return prisma.$transaction(async (transaction) => {
     const codigo = await siguienteCodigo(transaction.solicitud, 'SOL');
-    const solicitud = await transaction.solicitud.create({ data: { ...datos, codigo } });
+    const solicitud = await transaction.solicitud.create({ data: { ...datos, codigo, registroAvisado: datos.estado !== 'pendiente' } });
     await transaction.solicitudServicio.createMany({
       data: servicios.map((servicio) => ({ solicitudId: solicitud.id, ...referenciaServicio(servicio) })),
       skipDuplicates: true

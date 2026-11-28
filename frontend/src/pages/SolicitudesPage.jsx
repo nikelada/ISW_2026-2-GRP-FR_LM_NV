@@ -234,7 +234,7 @@ export default function SolicitudesPage({ user, params, onNavegar }) {
 
   return (
     <>
-      <EncabezadoPagina antetitulo="Gestión" titulo="Solicitudes de eventos" descripcion="Aquí se registran las solicitudes y se editan mientras el evento no esté confirmado. Después de confirmado, los cambios se registran en Cambios.">
+      <EncabezadoPagina antetitulo="Gestión" titulo="Solicitudes de eventos" descripcion="Aquí se registran las solicitudes y se editan mientras el evento no esté confirmado. Cuando una queda registrada, al cliente le llega un correo con el resumen. Después de confirmado, los cambios se registran en Cambios.">
         {puedeEditar && <Boton onClick={nueva}><span>Nueva solicitud</span><span aria-hidden="true">+</span></Boton>}
       </EncabezadoPagina>
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">

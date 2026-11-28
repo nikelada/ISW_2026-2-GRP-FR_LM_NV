@@ -1,21 +1,11 @@
 import { prisma } from '../config/prisma.js';
+import { CAMPOS_OBLIGATORIOS } from '../utils/camposSolicitud.js';
 import { crearConCodigo } from '../utils/codigo.js';
 import { fechaActual } from '../utils/fecha.js';
+import { avisarRegistrada } from './avisoCliente.service.js';
 import * as clienteService from './cliente.service.js';
 import { aRespuesta as aRespuestaServicio, INCLUIR_SERVICIO } from './servicio.service.js';
 import { asegurarTipoEvento, copiarInventario } from './tipoEvento.service.js';
-
-// Información obligatoria para que la solicitud quede registrada.
-export const CAMPOS_OBLIGATORIOS = [
-  { campo: 'tipoEvento', etiqueta: 'Tipo de evento' },
-  { campo: 'fecha', etiqueta: 'Fecha' },
-  { campo: 'horaInicio', etiqueta: 'Hora de inicio' },
-  { campo: 'horaFin', etiqueta: 'Hora de término' },
-  { campo: 'cantidadPersonas', etiqueta: 'Cantidad de personas' },
-  { campo: 'lugar', etiqueta: 'Lugar' },
-  { campo: 'requerimientosTecnicos', etiqueta: 'Requerimientos técnicos' },
-  { campo: 'servicios', etiqueta: 'Servicios adicionales' }
-];
 
 const ESTADOS = ['pendiente', 'registrada', 'confirmado'];
 export const INCLUIR_SOLICITUD = {
@@ -177,8 +167,9 @@ export async function actualizar(id, datos) {
   if (datos.fecha !== actual.fecha || datos.horaInicio !== actual.horaInicio || datos.horaFin !== actual.horaFin) {
     data.fechaHabilitada = false;
   }
-  const actualizada = await prisma.solicitud.update({ where: { id }, data, include: INCLUIR_SOLICITUD });
-  return aRespuesta(actualizada);
+  const actualizada = aRespuesta(await prisma.solicitud.update({ where: { id }, data, include: INCLUIR_SOLICITUD }));
+  avisarRegistrada(actualizada);
+  return actualizada;
 }
 
 // Asocia un servicio del catálogo sin calcular valores; ese cálculo pertenece
@@ -236,7 +227,9 @@ export async function agregarServicio(solicitudId, { servicioId }) {
     return solicitudConServicio;
   });
 
-  return aRespuesta(actualizada);
+  const respuesta = aRespuesta(actualizada);
+  avisarRegistrada(respuesta);
+  return respuesta;
 }
 
 export async function quitarServicio(solicitudId, servicioId) {

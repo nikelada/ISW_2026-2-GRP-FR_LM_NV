@@ -1,6 +1,6 @@
 import { prisma } from '../config/prisma.js';
+import { CAMPOS_OBLIGATORIOS } from '../utils/camposSolicitud.js';
 import { enviarCorreo } from '../utils/correo.js';
-import { CAMPOS_OBLIGATORIOS } from './solicitud.service.js';
 
 const ETIQUETAS = Object.fromEntries(CAMPOS_OBLIGATORIOS.map(({ campo, etiqueta }) => [campo, etiqueta]));
 
@@ -32,11 +32,39 @@ ${parrafos.map((p) => `<p>${escapar(p)}</p>`).join('\n')}
   return { texto, html };
 }
 
-async function enviar(cambio, asunto, parrafos, datos) {
+// Devuelve si el correo salió
+async function enviar(clienteId, asunto, parrafos, datos) {
   try {
-    const cliente = await prisma.cliente.findUnique({ where: { id: cambio.evento.clienteId }, select: { nombre: true, correo: true } });
-    if (!cliente) return;
-    await enviarCorreo({ para: cliente.correo, asunto, ...armar(cliente.nombre, parrafos, datos) });
+    const cliente = await prisma.cliente.findUnique({ where: { id: clienteId }, select: { nombre: true, correo: true } });
+    if (!cliente) return false;
+    return await enviarCorreo({ para: cliente.correo, asunto, ...armar(cliente.nombre, parrafos, datos) });
+  } catch (error) {
+    console.error('No se pudo avisar al cliente:', error.message);
+    return false;
+  }
+}
+
+// Cuando la solicitud queda registrada, una sola vez
+export async function avisarRegistrada(solicitud) {
+  const { id, codigo, espacio } = solicitud;
+  if (solicitud.estado !== 'registrada' || solicitud.registroAvisado) return;
+  try {
+    // Se marca antes para no enviarlo dos veces
+    const { count } = await prisma.solicitud.updateMany({ where: { id, estado: 'registrada', registroAvisado: false }, data: { registroAvisado: true } });
+    if (!count) return;
+    const enviado = await enviar(solicitud.clienteId, `Tu solicitud ${codigo} quedó registrada`, [
+      `Registramos tu solicitud ${codigo} con estos datos. Si algo no está bien, avísanos.`,
+      'Tu fecha quedará reservada cuando se confirme el evento. El siguiente paso es enviarte la cotización.'
+    ], [
+      `Tipo de evento: ${solicitud.tipoEvento}`,
+      `Fecha: ${fechaTexto(solicitud.fecha)}`,
+      `Horario: ${solicitud.horaInicio} a ${solicitud.horaFin}`,
+      `Cantidad de personas: ${solicitud.cantidadPersonas}`,
+      `Lugar: ${espacio?.ubicacion ? `${solicitud.lugar}, ${espacio.ubicacion}` : solicitud.lugar}`,
+      ...(solicitud.incluye.length ? [`Incluye: ${solicitud.incluye.map((objeto) => `${objeto.cantidad} × ${objeto.nombre}`).join(', ')}`] : [])
+    ]);
+    // Si no salió, se intenta al guardar de nuevo
+    if (!enviado) await prisma.solicitud.updateMany({ where: { id }, data: { registroAvisado: false } });
   } catch (error) {
     console.error('No se pudo avisar al cliente:', error.message);
   }
@@ -47,12 +75,12 @@ export function avisarRevision(cambio) {
   const { evento, codigo } = cambio;
   const datos = lineas(Object.keys(cambio.cambios), (campo) => evento[campo], (campo) => cambio.cambios[campo]);
   if (cambio.estado === 'aprobado') {
-    return enviar(cambio, `Cambio ${codigo} aprobado`, [
+    return enviar(evento.clienteId, `Cambio ${codigo} aprobado`, [
       `Revisamos el cambio que pediste para tu evento (${descripcionEvento(evento)}) y fue aprobado.`,
       'Te avisaremos cuando quede aplicado. Lo que cambia:'
     ], datos);
   }
-  return enviar(cambio, `Cambio ${codigo} no aprobado`, [
+  return enviar(evento.clienteId, `Cambio ${codigo} no aprobado`, [
     `Revisamos el cambio que pediste para tu evento (${descripcionEvento(evento)}) y no fue aprobado.`,
     'Tu evento se mantiene como estaba. Lo que habías pedido:'
   ], datos);
@@ -62,7 +90,7 @@ export function avisarRevision(cambio) {
 export function avisarAplicado(cambio) {
   const anterior = Object.fromEntries(cambio.historial.map((h) => [h.campo, h.valorAnterior]));
   const datos = lineas(Object.keys(cambio.cambios), (campo) => anterior[campo], (campo) => cambio.evento[campo]);
-  return enviar(cambio, `Tu evento ya tiene el cambio ${cambio.codigo}`, [
+  return enviar(cambio.evento.clienteId, `Tu evento ya tiene el cambio ${cambio.codigo}`, [
     `Ya aplicamos el cambio ${cambio.codigo} a tu evento (${descripcionEvento(cambio.evento)}). Así quedó:`
   ], datos);
 }

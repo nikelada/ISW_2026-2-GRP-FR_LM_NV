@@ -91,6 +91,8 @@ model Solicitud {
   estado                 EstadoSolicitud     @default(pendiente)
   // true si la fecha y hora se revisaron y no chocan con nada
   fechaHabilitada        Boolean             @default(false)
+  // true si ya se le avisó al cliente que quedó registrada
+  registroAvisado        Boolean             @default(false)
   cambios                SolicitudCambio[]
   historial              HistorialEvento[]
   cotizaciones           Cotizacion[]
