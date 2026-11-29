@@ -2,7 +2,16 @@ import { prisma } from '../config/prisma.js';
 import * as clienteService from './cliente.service.js';
 import { aRespuesta, INCLUIR_SOLICITUD } from './solicitud.service.js';
 
-// Estado de la última cotización de cada solicitud, con su total
+// Textos de los motivos de rechazo
+const MOTIVOS_RECHAZO = {
+  precio: 'Precio',
+  otra_empresa: 'Seleccionó otra empresa',
+  evento_cancelado: 'Canceló el evento',
+  no_respondio: 'No respondió',
+  otro: 'Otro'
+};
+
+// Estado de la última cotización de cada solicitud, con su total y por qué no se aceptó
 async function resultadosDeCotizacion(solicitudIds) {
   const cotizaciones = await prisma.cotizacion.findMany({
     where: { solicitudId: { in: solicitudIds } },
@@ -13,7 +22,9 @@ async function resultadosDeCotizacion(solicitudIds) {
     if (resultados.has(cotizacion.solicitudId)) continue;
     resultados.set(cotizacion.solicitudId, {
       estado: cotizacion.estado,
-      detalle: `Total cotizado: $${cotizacion.total.toLocaleString('es-CL')}`
+      total: cotizacion.total,
+      motivos: cotizacion.motivosRechazo.map((motivo) => MOTIVOS_RECHAZO[motivo] || motivo),
+      detalle: cotizacion.detalleRechazo
     });
   }
   return resultados;

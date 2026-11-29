@@ -277,6 +277,7 @@ export default function SolicitudesPage({ user, params, onNavegar }) {
               onRevisarFecha={revisarFecha}
               onUsarAlternativa={usarAlternativa}
               onRegistrarCambio={() => onNavegar(`cambios?nuevo=1&evento=${seleccionada.id}`)}
+              onIrACotizaciones={() => onNavegar('cotizaciones')}
             />
           ) : (
             <>
@@ -333,7 +334,8 @@ function DetalleSolicitud({
   onEditar,
   onRevisarFecha,
   onUsarAlternativa,
-  onRegistrarCambio
+  onRegistrarCambio,
+  onIrACotizaciones
 }) {
   if (!solicitud) {
     return (
@@ -346,6 +348,8 @@ function DetalleSolicitud({
   const s = solicitud;
   const confirmada = s.estado === 'confirmado';
   const puedeRevisarFecha = !confirmada && s.fecha && s.horaInicio && s.horaFin;
+  // Registrada y con la fecha habilitada
+  const listaParaCotizar = s.estado === 'registrada' && s.fechaHabilitada;
   const servicios = s.servicios || [];
   const idsAsociados = new Set(servicios.map((servicio) => servicio.id));
   const serviciosActivos = serviciosDisponibles.filter((servicio) => servicio.tipoServicio?.activo !== false);
@@ -455,10 +459,6 @@ function DetalleSolicitud({
             </div>
           </div>
         )}
-        <div className="mt-2 flex items-center justify-between border-t border-stone-200 pt-3 text-sm">
-          <span className="text-stone-500">Costo estimado</span>
-          <strong>Pendiente de cálculo</strong>
-        </div>
       </div>
       <ResultadoDisponibilidad
         resultado={resultado}
@@ -471,6 +471,18 @@ function DetalleSolicitud({
           <Boton onClick={onEditar}><span>{s.faltantes.length ? 'Completar información' : 'Editar solicitud'}</span><span aria-hidden="true">→</span></Boton>
         )}
         {puedeRevisarFecha && <Boton variante="secundario" onClick={onRevisarFecha}>Revisar y habilitar la fecha</Boton>}
+        {puedeEditar && !confirmada && (
+          <>
+            <Boton
+              variante="secundario"
+              className="flex items-center justify-between disabled:cursor-not-allowed disabled:bg-stone-100 disabled:text-stone-400 disabled:hover:border-stone-300"
+              disabled={!listaParaCotizar}
+              onClick={onIrACotizaciones}
+            >
+              <span>{listaParaCotizar ? 'Ir a cotizaciones' : 'Registra la solicitud para habilitar su cotización'}</span><span aria-hidden="true">→</span>
+            </Boton>
+          </>
+        )}
         {puedeEditar && confirmada && !s.cerrado && (
           <Boton onClick={onRegistrarCambio}><span>Registrar cambio</span><span aria-hidden="true">→</span></Boton>
         )}

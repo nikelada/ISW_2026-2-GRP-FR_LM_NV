@@ -301,6 +301,23 @@ enum EstadoCotizacion {
   sin_respuesta
 }
 
+// Motivos que marca Gerencia al solicitar modificaciones de una cotización (RF-10)
+enum MotivoModificacion {
+  servicio_no_disponible
+  precio_desactualizado
+  otro
+}
+
+// Motivos que registra Producción y Comercial cuando el cliente no acepta la cotización (RF-10)
+enum MotivoRechazo {
+  precio
+  otra_empresa
+  evento_cancelado
+  // con este motivo la cotización queda "sin respuesta" en vez de "rechazada"
+  no_respondio
+  otro
+}
+
 // Cotización de una solicitud, calculada con los precios vigentes
 model Cotizacion {
   id          Int                 @id @default(autoincrement())
@@ -310,7 +327,19 @@ model Cotizacion {
   total       Int
   // horas del evento al cotizar; null solo en cotizaciones creadas antes de guardar este dato
   horasEvento Int?
+  // día en que el cliente la aceptó (RF-10), solo fecha; los abonos no pueden tener una fecha anterior
+  aceptadaEn  DateTime?           @db.Date
+  // lo que pidió Gerencia la última vez que solicitó modificaciones (RF-10); se conserva al reenviarla
+  motivosModificacion    MotivoModificacion[]
+  comentarioModificacion String?              @db.VarChar(1000)
+  // quién de Gerencia la revisó por última vez (aprobó o solicitó modificaciones) y cuándo
+  revisadoPor            String?              @db.VarChar(150)
+  revisadoEn             DateTime?            @db.Timestamp(6)
+  // por qué el cliente no la aceptó (RF-10) y un detalle opcional; se muestra en el historial (RF-05)
+  motivosRechazo         MotivoRechazo[]
+  detalleRechazo         String?              @db.VarChar(1000)
   detalles    DetalleCotizacion[]
+  abonos      AbonoCliente[]
   createdAt   DateTime            @default(now()) @db.Timestamp(6)
   updatedAt   DateTime            @updatedAt @db.Timestamp(6)
 
@@ -333,6 +362,22 @@ model DetalleCotizacion {
   @@index([servicioId])
   @@index([versionServicioId])
   @@map("detalles_cotizacion")
+}
+
+// Abono que paga el cliente por una cotización aceptada (RF-08); no es un pago de PagoEvento
+model AbonoCliente {
+  id           Int        @id @default(autoincrement())
+  cotizacionId Int
+  cotizacion   Cotizacion @relation(fields: [cotizacionId], references: [id], onDelete: Restrict)
+  // pesos chilenos, entero (igual que el total de la cotización)
+  monto        Int
+  // día en que el cliente pagó; por defecto hoy, no puede ser anterior a la aceptación
+  fecha        DateTime   @db.Date
+  // cuándo se registró en el sistema
+  createdAt    DateTime   @default(now()) @db.Timestamp(6)
+
+  @@index([cotizacionId])
+  @@map("abonos_cliente")
 }
 
 enum TipoRecursoOperativo {
