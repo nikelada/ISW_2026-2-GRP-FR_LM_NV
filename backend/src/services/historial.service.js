@@ -2,7 +2,7 @@ import { prisma } from '../config/prisma.js';
 import * as clienteService from './cliente.service.js';
 import { aRespuesta, INCLUIR_SOLICITUD } from './solicitud.service.js';
 
-// Textos de los motivos de rechazo (mismos valores que MotivoRechazo en el schema de Prisma)
+// Textos de los motivos de rechazo
 const MOTIVOS_RECHAZO = {
   precio: 'Precio',
   otra_empresa: 'Seleccionó otra empresa',
@@ -11,23 +11,20 @@ const MOTIVOS_RECHAZO = {
   otro: 'Otro'
 };
 
-// Resultado de la cotización por solicitud: { estado, motivos?, detalle? } (aceptada, rechazada o sin_respuesta).
-// Se toma la respuesta del cliente más reciente; si no la aceptó, trae los motivos (textos) y el detalle escrito.
+// Estado de la última cotización de cada solicitud, con su total y por qué no se aceptó
 async function resultadosDeCotizacion(solicitudIds) {
   const cotizaciones = await prisma.cotizacion.findMany({
-    where: { solicitudId: { in: solicitudIds }, estado: { in: ['aceptada', 'rechazada', 'sin_respuesta'] } },
-    select: { solicitudId: true, estado: true, motivosRechazo: true, detalleRechazo: true },
-    orderBy: { updatedAt: 'desc' }
+    where: { solicitudId: { in: solicitudIds } },
+    orderBy: { createdAt: 'desc' }
   });
-
   const resultados = new Map();
-  for (const { solicitudId, estado, motivosRechazo, detalleRechazo } of cotizaciones) {
-    if (resultados.has(solicitudId)) continue; // ya está la más reciente
-    const motivos = motivosRechazo.map((motivo) => MOTIVOS_RECHAZO[motivo] || motivo);
-    resultados.set(solicitudId, {
-      estado,
-      ...(motivos.length && { motivos }),
-      ...(detalleRechazo && { detalle: detalleRechazo })
+  for (const cotizacion of cotizaciones) {
+    if (resultados.has(cotizacion.solicitudId)) continue;
+    resultados.set(cotizacion.solicitudId, {
+      estado: cotizacion.estado,
+      total: cotizacion.total,
+      motivos: cotizacion.motivosRechazo.map((motivo) => MOTIVOS_RECHAZO[motivo] || motivo),
+      detalle: cotizacion.detalleRechazo
     });
   }
   return resultados;

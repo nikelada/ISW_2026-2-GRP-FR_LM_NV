@@ -17,8 +17,12 @@ import { esProduccion } from '../utils/roles.js';
 
 const fechaHora = (valor) => new Date(valor).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' });
 
-// Resultados que entrega el módulo de cotizaciones
+// Estados de la cotización, con los mismos textos que en Cotizaciones
 const RESULTADOS_COTIZACION = {
+  pendiente_revision: { texto: 'Pendiente de revisión', color: 'amarillo' },
+  modificaciones_solicitadas: { texto: 'Modificaciones solicitadas', color: 'rojo' },
+  aprobada: { texto: 'Aprobada por Gerencia', color: 'verde' },
+  enviada: { texto: 'Enviada al cliente', color: 'azul' },
   aceptada: { texto: 'Aceptada por el cliente', color: 'verde' },
   rechazada: { texto: 'Rechazada por el cliente', color: 'rojo' },
   sin_respuesta: { texto: 'Sin respuesta del cliente', color: 'amarillo' }
@@ -79,13 +83,14 @@ export default function HistorialPage({ user, params }) {
   const [seleccionadoId, setSeleccionadoId] = useState(null);
   const [filtro, setFiltro] = useState('');
   const registros = historial?.registros || [];
-  const visibles = filtro ? registros.filter((r) => r.estado === filtro) : registros;
+  const sinConcretar = (r) => ['rechazada', 'sin_respuesta'].includes(r.cotizacion?.estado);
+  const visibles = !filtro ? registros : registros.filter((r) => (filtro === 'sin_concretar' ? sinConcretar(r) : r.estado === filtro));
   const seleccionado = registros.find((r) => r.id === seleccionadoId) || null;
   const eventos = registros.filter(esEvento).length;
   const cambios = registros.reduce((total, r) => total + r.cambios.length, 0);
-  // Lo de cotizaciones solo se muestra cuando ese módulo entregue resultados
+  // La columna de cotización aparece si alguna solicitud tiene una
   const hayCotizaciones = registros.some((r) => r.cotizacion);
-  const sinConcretar = registros.filter((r) => ['rechazada', 'sin_respuesta'].includes(r.cotizacion?.estado)).length;
+  const cantidadSinConcretar = registros.filter(sinConcretar).length;
   const columnasVisibles = hayCotizaciones ? [...columnas.slice(0, -1), columnaCotizacion, columnas.at(-1)] : columnas;
 
   // Igual que en Clientes: espera a que se deje de escribir antes de buscar
@@ -121,6 +126,7 @@ export default function HistorialPage({ user, params }) {
               <option value="pendiente">Pendientes de información</option>
               <option value="registrada">Registradas</option>
               <option value="confirmado">Eventos confirmados</option>
+              <option value="sin_concretar">Cotización rechazada o sin respuesta</option>
             </select>
           </div>
           {busqueda.trim() && q && (
@@ -137,7 +143,7 @@ export default function HistorialPage({ user, params }) {
           {historial && (
             <p className="border-b border-stone-200 px-3.5 py-2.5 text-sm text-stone-600" data-resumen>
               <strong className="text-stone-900">{historial.cliente.nombre}</strong>{historial.cliente.rut ? ` (${historial.cliente.rut})` : ''} · Solicitudes: <strong>{registros.length - eventos}</strong> · Eventos: <strong>{eventos}</strong> · Cambios solicitados: <strong>{cambios}</strong>
-              {hayCotizaciones && <> · Rechazadas o sin respuesta: <strong>{sinConcretar}</strong></>}
+              {hayCotizaciones && <> · Rechazadas o sin respuesta: <strong>{cantidadSinConcretar}</strong></>}
             </p>
           )}
           {error && <Aviso tipo="error" className="m-3.5">{error}</Aviso>}
@@ -187,9 +193,10 @@ function DetalleRegistro({ registro: r }) {
       {r.cotizacion && (
         <section className="mb-4 border-t border-stone-200 pt-4 text-sm" aria-label="Resultado de la cotización">
           <div className="flex items-center justify-between gap-3">
-            <span className="text-stone-500">Resultado de la cotización</span>
+            <span className="text-stone-500">Cotización</span>
             <ResultadoCotizacion cotizacion={r.cotizacion} />
           </div>
+          <p className="mt-1.5">Total cotizado: ${r.cotizacion.total.toLocaleString('es-CL')}</p>
           {r.cotizacion.motivos?.length > 0 && (
             <div className="mt-2">
               <span className="text-stone-500">Motivos</span>

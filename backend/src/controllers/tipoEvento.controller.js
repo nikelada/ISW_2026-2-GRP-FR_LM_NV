@@ -15,3 +15,11 @@ export async function crear(req, res, next) {
     next(error);
   }
 }
+
+export async function actualizarInventario(req, res, next) {
+  try {
+    res.json(await tipoEventoService.actualizarInventario(req.params.id, req.body.items));
+  } catch (error) {
+    next(error);
+  }
+}

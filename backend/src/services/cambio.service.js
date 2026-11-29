@@ -2,7 +2,8 @@ import { prisma } from '../config/prisma.js';
 import { crearConCodigo } from '../utils/codigo.js';
 import { asegurarFechaLibre, buscarConflictos } from './calendario.service.js';
 import { aFecha, aHora, asegurarFechaNoPasada, lugarDeEspacio, obtenerPorId as obtenerEvento } from './solicitud.service.js';
-import { asegurarTipoEvento } from './tipoEvento.service.js';
+import { avisarAplicado, avisarRevision } from './avisoCliente.service.js';
+import { asegurarTipoEvento, copiarInventario } from './tipoEvento.service.js';
 
 const FACTORES = ['revisionRecursos', 'revisionAnticipacion', 'revisionCosto', 'revisionOtrosEventos'];
 const ESTADOS = ['pendiente', 'aprobado', 'rechazado'];
@@ -17,6 +18,10 @@ function aColumna(campo, valor) {
   if (campo === 'fecha') return aFecha(valor);
   if (campo === 'horaInicio' || campo === 'horaFin') return aHora(valor);
   return valor;
+}
+
+function asegurarEventoAbierto(evento) {
+  if (evento.cerrado) throw httpError(409, 'El evento ya está cerrado y no se puede modificar.');
 }
 
 const cambiaHorario = (cambios) => CAMPOS_HORARIO.some((campo) => campo in cambios);
@@ -65,6 +70,7 @@ export async function registrar({ solicitudId, cambios, motivo }, usuario) {
   if (evento.estado !== 'confirmado') {
     throw httpError(409, 'Solo los eventos confirmados se modifican con una solicitud de cambio; la solicitud aún puede editarse directamente.');
   }
+  asegurarEventoAbierto(evento);
   // Si es un espacio, el lugar es su nombre
   if (cambios.espacioId) cambios = { ...cambios, lugar: await lugarDeEspacio(cambios.espacioId) };
   else if ('espacioId' in cambios && !cambios.lugar) throw httpError(400, 'Revisa los datos del cambio.', { errores: { lugar: 'Indica el nuevo lugar.' } });
@@ -84,16 +90,18 @@ export async function registrar({ solicitudId, cambios, motivo }, usuario) {
 }
 
 // Gerencia aprueba o rechaza. Para aprobar tiene que marcar los 4 factores.
-// Si se rechaza, el evento queda igual.
+// Si se rechaza, el evento queda igual. Al cliente le llega un correo con la decisión
 export async function revisar(id, { decision, ...factores }, usuario) {
   const cambio = await obtenerPorId(id);
   if (cambio.estado !== 'pendiente') throw httpError(409, 'Este cambio ya fue revisado.');
+  if (decision === 'aprobar') asegurarEventoAbierto(cambio.evento);
   if (decision === 'aprobar' && !FACTORES.every((factor) => factores[factor])) {
     throw httpError(400, 'Para aprobar, Gerencia debe marcar como revisados los cuatro factores.');
   }
 
-  const revisado = await prisma.solicitudCambio.update({
-    where: { id },
+  // Solo si sigue pendiente
+  const { count } = await prisma.solicitudCambio.updateMany({
+    where: { id, estado: 'pendiente' },
     data: {
       ...factores,
       estado: decision === 'aprobar' ? 'aprobado' : 'rechazado',
@@ -101,7 +109,11 @@ export async function revisar(id, { decision, ...factores }, usuario) {
       revisadoEn: new Date()
     }
   });
-  return conDetalle(revisado);
+  if (!count) throw httpError(409, 'Este cambio ya fue revisado.');
+  const detalle = await obtenerPorId(id);
+  // El correo se manda sin esperar la respuesta
+  avisarRevision(detalle);
+  return detalle;
 }
 
 // Aplica solo lo que aprobó gerencia. Si cambia fecha u hora se revisa de nuevo que no
@@ -113,19 +125,31 @@ export async function aplicar(id, usuario) {
 
   const { evento } = cambio;
   if (evento.estado !== 'confirmado') throw httpError(409, 'El evento ya no está confirmado.');
+  asegurarEventoAbierto(evento);
   const nuevo = eventoConCambios(evento, cambio.cambios);
   if (nuevo.horaFin <= nuevo.horaInicio) throw httpError(409, 'Con los datos actuales del evento, el horario aprobado no es válido.');
   if (cambiaHorario(cambio.cambios)) await asegurarFechaLibre(nuevo);
 
   const campos = Object.keys(cambio.cambios);
+  // Si cambió el tipo de evento, el evento queda con lo que incluye el nuevo
+  const incluye = 'tipoEvento' in cambio.cambios && { deleteMany: {}, create: await copiarInventario(cambio.cambios.tipoEvento) };
   // El id del espacio no va al historial, ahí basta con el lugar
   const camposHistorial = campos.filter((campo) => campo !== 'espacioId');
-  await prisma.$transaction([
-    prisma.solicitud.update({
+  await prisma.$transaction(async (transaction) => {
+    // Va primero para que no se aplique dos veces
+    const { count } = await transaction.solicitudCambio.updateMany({
+      where: { id, estado: 'aprobado', aplicadoEn: null },
+      data: { aplicadoPor: usuario.name, aplicadoEn: new Date() }
+    });
+    if (!count) throw httpError(409, 'Este cambio ya fue aplicado.');
+    await transaction.solicitud.update({
       where: { id: evento.id },
-      data: Object.fromEntries(campos.map((campo) => [campo, aColumna(campo, cambio.cambios[campo])]))
-    }),
-    prisma.historialEvento.createMany({
+      data: {
+        ...Object.fromEntries(campos.map((campo) => [campo, aColumna(campo, cambio.cambios[campo])])),
+        ...(incluye && { incluye })
+      }
+    });
+    await transaction.historialEvento.createMany({
       data: camposHistorial.map((campo) => ({
         solicitudId: evento.id,
         cambioId: id,
@@ -134,8 +158,9 @@ export async function aplicar(id, usuario) {
         valorNuevo: String(cambio.cambios[campo]),
         usuario: usuario.name
       }))
-    }),
-    prisma.solicitudCambio.update({ where: { id }, data: { aplicadoPor: usuario.name, aplicadoEn: new Date() } })
-  ]);
-  return obtenerPorId(id);
+    });
+  });
+  const aplicado = await obtenerPorId(id);
+  avisarAplicado(aplicado);
+  return aplicado;
 }

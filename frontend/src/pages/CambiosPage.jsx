@@ -102,7 +102,7 @@ export default function CambiosPage({ user, params }) {
 
   return (
     <>
-      <EncabezadoPagina antetitulo="Eventos confirmados" titulo="Cambios solicitados" descripcion="Cambios que piden los clientes a eventos ya confirmados: Producción y Comercial los registra, Gerencia los aprueba o rechaza y después se aplica solo lo aprobado. Si la solicitud aún no está confirmada, se edita en Solicitudes.">
+      <EncabezadoPagina antetitulo="Eventos confirmados" titulo="Cambios solicitados" descripcion="Cambios que piden los clientes a eventos ya confirmados: Producción y Comercial los registra, Gerencia los aprueba o rechaza y después se aplica solo lo aprobado. Al cliente le llega un correo cuando Gerencia decide y cuando se aplica. Si la solicitud aún no está confirmada, se edita en Solicitudes.">
         {produccion && (
           <Boton onClick={() => { setNuevo(true); setSeleccionadoId(null); setAviso(null); }}>
             <span>Registrar cambio</span><span aria-hidden="true">+</span>
@@ -142,13 +142,16 @@ export default function CambiosPage({ user, params }) {
 
 // Formulario para registrar lo que el cliente pidió cambiar
 function NuevoCambio({ eventoInicial, onCancelar, onRegistrado }) {
-  const { datos: eventos } = useFetch(useCallback(() => solicitudService.listar('confirmado'), []));
+  const { datos: confirmados } = useFetch(useCallback(() => solicitudService.listar('confirmado'), []));
+  // Los cerrados ya no se modifican
+  const eventos = confirmados.filter((e) => !e.cerrado);
   const [eventoId, setEventoId] = useState(eventoInicial);
   const [seleccion, setSeleccion] = useState({});
   const [valores, setValores] = useState({});
   const [motivo, setMotivo] = useState('');
   const [errores, setErrores] = useState({});
   const [error, setError] = useState('');
+  const [registrando, setRegistrando] = useState(false);
   const evento = eventos.find((e) => e.id === Number(eventoId));
 
   // Al elegir el evento se cargan sus valores actuales
@@ -160,6 +163,7 @@ function NuevoCambio({ eventoInicial, onCancelar, onRegistrado }) {
 
   async function registrar(event) {
     event.preventDefault();
+    setRegistrando(true);
     setError('');
     setErrores({});
     const cambios = Object.fromEntries(Object.keys(seleccion).filter((campo) => seleccion[campo]).map((campo) => [campo, valores[campo]]));
@@ -169,6 +173,7 @@ function NuevoCambio({ eventoInicial, onCancelar, onRegistrado }) {
     } catch (e) {
       setErrores(e.data?.errores || {});
       setError(e.message);
+      setRegistrando(false);
     }
   }
 
@@ -184,7 +189,7 @@ function NuevoCambio({ eventoInicial, onCancelar, onRegistrado }) {
             {eventos.map((e) => <option key={e.id} value={e.id}>{e.cliente.nombre} · {formatearFecha(e.fecha)} · {formatearHorario(e)}</option>)}
           </select>
         </Campo>
-        <p className="text-xs text-stone-500">Solo aparecen eventos confirmados. Las solicitudes sin confirmar se editan en Solicitudes.</p>
+        <p className="text-xs text-stone-500">Solo aparecen eventos confirmados que no estén cerrados. Las solicitudes sin confirmar se editan en Solicitudes.</p>
         {evento && (
           <>
             <p className="text-xs text-stone-500">Marca los datos que el cliente quiere cambiar e indica el nuevo valor.</p>
@@ -195,7 +200,7 @@ function NuevoCambio({ eventoInicial, onCancelar, onRegistrado }) {
                   <span>{etiqueta}</span>
                 </label>
                 {seleccion[campo] && tipo === 'tipoEvento' && (
-                  <SelectorTipoEvento name={campo} error={errores[campo]} value={valores[campo]} onChange={(valor) => setValores((actual) => ({ ...actual, [campo]: valor }))} />
+                  <SelectorTipoEvento name={campo} guardado={evento} error={errores[campo]} value={valores[campo]} onChange={(valor) => setValores((actual) => ({ ...actual, [campo]: valor }))} />
                 )}
                 {seleccion[campo] && tipo === 'lugar' && (
                   <SelectorLugar error={errores[campo]} espacioId={valores.espacioId} lugar={valores.lugar} onChange={(valor) => setValores((actual) => ({ ...actual, ...valor }))} />
@@ -215,7 +220,7 @@ function NuevoCambio({ eventoInicial, onCancelar, onRegistrado }) {
           </>
         )}
         <div className="flex gap-2.5">
-          <Boton type="submit" className="flex-1" disabled={!evento}><span>Registrar cambio</span><span aria-hidden="true">→</span></Boton>
+          <Boton type="submit" className="flex-1" disabled={!evento || registrando}><span>Registrar cambio</span><span aria-hidden="true">→</span></Boton>
           <Boton variante="secundario" onClick={onCancelar}>Cancelar</Boton>
         </div>
       </form>
@@ -227,6 +232,10 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
   const [factores, setFactores] = useState(Object.fromEntries(FACTORES.map(({ clave }) => [clave, false])));
   const [error, setError] = useState('');
   const [resultado, setResultado] = useState(null);
+  const [procesando, setProcesando] = useState(false);
+  const [rechazando, setRechazando] = useState(false);
+  const [motivoRechazo, setMotivoRechazo] = useState('');
+  const [errorMotivo, setErrorMotivo] = useState('');
   const todosRevisados = FACTORES.every(({ clave }) => factores[clave]);
   const { evento } = cambio;
   // Lo que tenía el evento antes de aplicar el cambio
@@ -234,24 +243,32 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
 
   async function revisar(decision) {
     setError('');
+    setErrorMotivo('');
+    setProcesando(true);
     try {
-      const revisado = await cambioService.revisar(cambio.id, { decision, ...factores });
+      const revisado = await cambioService.revisar(cambio.id, { decision, ...factores, motivoRechazo });
       onTerminar(revisado, decision === 'aprobar'
         ? 'Cambio aprobado: Producción y Comercial puede aplicarlo al evento.'
         : 'Cambio rechazado: el evento mantiene su información actual.');
     } catch (e) {
-      setError(e.message);
+      if (e.data?.errores?.motivoRechazo) setErrorMotivo(e.data.errores.motivoRechazo);
+      else setError(e.message);
+    } finally {
+      setProcesando(false);
     }
   }
 
   async function aplicar() {
     setError('');
     setResultado(null);
+    setProcesando(true);
     try {
       onTerminar(await cambioService.aplicar(cambio.id), 'Evento actualizado con los datos aprobados; la modificación quedó en su historial.');
     } catch (e) {
       if (e.data?.conflictos) setResultado(e.data);
       else setError(e.message);
+    } finally {
+      setProcesando(false);
     }
   }
 
@@ -291,13 +308,19 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
         ['Aplicado por', cambio.aplicadoPor ? `${cambio.aplicadoPor} · ${fechaHora(cambio.aplicadoEn)}` : null]
       ]} />
 
-      {cambio.estado === 'aprobado' && !cambio.aplicadoEn && (
+      {evento.cerrado && cambio.estado !== 'rechazado' && !cambio.aplicadoEn && (
+        <Aviso tipo="warning" titulo="Evento cerrado">
+          <p>El evento ya no se puede modificar, así que este cambio no se puede aprobar ni aplicar.</p>
+        </Aviso>
+      )}
+      {cambio.estado === 'aprobado' && !cambio.aplicadoEn && !evento.cerrado && (
         <Aviso tipo="warning" titulo="Pendiente de aplicar">
           <p>Gerencia aprobó este cambio. Falta aplicarlo al evento.</p>
         </Aviso>
       )}
       {cambio.estado === 'rechazado' && (
         <Aviso tipo="success" titulo="Cambio rechazado">
+          {cambio.motivoRechazo && <p className="whitespace-pre-line">Motivo: {cambio.motivoRechazo}</p>}
           <p>El evento mantiene su información actual.</p>
         </Aviso>
       )}
@@ -323,11 +346,26 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
                   </div>
                 );
               })}
-              <p className="text-xs text-stone-500">Para aprobar, los cuatro factores deben estar revisados.</p>
-              <div className="flex gap-2.5">
-                <Boton className="flex-1" disabled={!todosRevisados} onClick={() => revisar('aprobar')}><span>Aprobar</span><span aria-hidden="true">✓</span></Boton>
-                <Boton variante="secundario" onClick={() => revisar('rechazar')}>Rechazar</Boton>
-              </div>
+              {rechazando ? (
+                <>
+                  <Campo etiqueta="Motivo del rechazo" error={errorMotivo}>
+                    <textarea name="motivoRechazo" rows={3} maxLength={1000} value={motivoRechazo} onChange={(e) => setMotivoRechazo(e.target.value)} />
+                  </Campo>
+                  <p className="text-xs text-stone-500">El cliente lo va a leer en el correo.</p>
+                  <div className="flex gap-2.5">
+                    <Boton className="flex-1" disabled={procesando} onClick={() => revisar('rechazar')}>Confirmar rechazo</Boton>
+                    <Boton variante="secundario" disabled={procesando} onClick={() => setRechazando(false)}>Volver</Boton>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-stone-500">Para aprobar, los cuatro factores deben estar revisados.</p>
+                  <div className="flex gap-2.5">
+                    <Boton className="flex-1" disabled={!todosRevisados || procesando || evento.cerrado} onClick={() => revisar('aprobar')}><span>Aprobar</span><span aria-hidden="true">✓</span></Boton>
+                    <Boton variante="secundario" disabled={procesando} onClick={() => setRechazando(true)}>Rechazar</Boton>
+                  </div>
+                </>
+              )}
             </div>
           ) : (
             <p className="text-xs text-stone-500">Pendiente de revisión por Gerencia.</p>
@@ -335,10 +373,10 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
         </>
       )}
 
-      {cambio.estado === 'aprobado' && !cambio.aplicadoEn && produccion && (
+      {cambio.estado === 'aprobado' && !cambio.aplicadoEn && !evento.cerrado && produccion && (
         <>
           <ResultadoDisponibilidad resultado={resultado} />
-          <Boton className="w-full" onClick={aplicar}><span>Aplicar datos aprobados al evento</span><span aria-hidden="true">→</span></Boton>
+          <Boton className="w-full" disabled={procesando} onClick={aplicar}><span>Aplicar datos aprobados al evento</span><span aria-hidden="true">→</span></Boton>
         </>
       )}
     </>

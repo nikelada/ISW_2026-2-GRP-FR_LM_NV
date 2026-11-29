@@ -1,26 +1,18 @@
 import { prisma } from '../config/prisma.js';
+import { CAMPOS_OBLIGATORIOS } from '../utils/camposSolicitud.js';
 import { crearConCodigo } from '../utils/codigo.js';
 import { fechaActual } from '../utils/fecha.js';
+import { avisarRegistrada } from './avisoCliente.service.js';
 import * as clienteService from './cliente.service.js';
 import { aRespuesta as aRespuestaServicio, INCLUIR_SERVICIO } from './servicio.service.js';
-import { asegurarTipoEvento } from './tipoEvento.service.js';
-
-// Información obligatoria para que la solicitud quede registrada.
-const CAMPOS_OBLIGATORIOS = [
-  { campo: 'tipoEvento', etiqueta: 'Tipo de evento' },
-  { campo: 'fecha', etiqueta: 'Fecha' },
-  { campo: 'horaInicio', etiqueta: 'Hora de inicio' },
-  { campo: 'horaFin', etiqueta: 'Hora de término' },
-  { campo: 'cantidadPersonas', etiqueta: 'Cantidad de personas' },
-  { campo: 'lugar', etiqueta: 'Lugar' },
-  { campo: 'requerimientosTecnicos', etiqueta: 'Requerimientos técnicos' },
-  { campo: 'servicios', etiqueta: 'Servicios adicionales' }
-];
+import { asegurarTipoEvento, copiarInventario } from './tipoEvento.service.js';
 
 const ESTADOS = ['pendiente', 'registrada', 'confirmado'];
 export const INCLUIR_SOLICITUD = {
   cliente: { select: { id: true, nombre: true } },
   espacio: true,
+  cierre: { select: { estado: true } },
+  incluye: { select: { nombre: true, cantidad: true }, orderBy: { nombre: 'asc' } },
   servicios: {
     include: {
       servicio: { include: INCLUIR_SERVICIO },
@@ -62,7 +54,7 @@ function calcularEstado(datos) {
   return camposFaltantes(datos).length ? 'pendiente' : 'registrada';
 }
 
-export function aRespuesta(solicitud) {
+export function aRespuesta({ cierre, ...solicitud }) {
   const servicios = (solicitud.servicios || [])
     .map(({ servicio, versionServicio }) => {
       const { versionActiva, ...datosServicio } = aRespuestaServicio(servicio);
@@ -70,6 +62,8 @@ export function aRespuesta(solicitud) {
     });
   const respuesta = {
     ...solicitud,
+    // Cerrado es cuando Gerencia aprobó el cierre
+    ...(cierre !== undefined && { cerrado: cierre?.estado === 'aprobado' }),
     servicios,
     fecha: textoFecha(solicitud.fecha),
     horaInicio: textoHora(solicitud.horaInicio),
@@ -147,7 +141,8 @@ export async function crear(datos) {
   await asegurarClienteRegistrado(datos.clienteId);
   await asegurarTipoEvento(datos.tipoEvento);
   if (datos.espacioId) datos.lugar = await lugarDeEspacio(datos.espacioId);
-  const creada = await crearConCodigo(prisma.solicitud, 'SOL', { data: aDatos(datos), include: INCLUIR_SOLICITUD });
+  const incluye = { create: await copiarInventario(datos.tipoEvento) };
+  const creada = await crearConCodigo(prisma.solicitud, 'SOL', { data: { ...aDatos(datos), incluye }, include: INCLUIR_SOLICITUD });
   return aRespuesta(creada);
 }
 
@@ -164,12 +159,17 @@ export async function actualizar(id, datos) {
   if (datos.espacioId) datos.lugar = datos.espacioId === actual.espacioId ? actual.lugar : await lugarDeEspacio(datos.espacioId);
 
   const data = aDatos(datos, actual.servicios);
+  // Se copia de nuevo si cambió el tipo o si antes no incluía nada
+  if (datos.tipoEvento !== actual.tipoEvento || !actual.incluye.length) {
+    data.incluye = { deleteMany: {}, create: await copiarInventario(datos.tipoEvento) };
+  }
   // Si cambió la fecha u hora hay que volver a revisar la disponibilidad
   if (datos.fecha !== actual.fecha || datos.horaInicio !== actual.horaInicio || datos.horaFin !== actual.horaFin) {
     data.fechaHabilitada = false;
   }
-  const actualizada = await prisma.solicitud.update({ where: { id }, data, include: INCLUIR_SOLICITUD });
-  return aRespuesta(actualizada);
+  const actualizada = aRespuesta(await prisma.solicitud.update({ where: { id }, data, include: INCLUIR_SOLICITUD }));
+  avisarRegistrada(actualizada);
+  return actualizada;
 }
 
 // Asocia un servicio del catálogo sin calcular valores; ese cálculo pertenece
@@ -227,7 +227,9 @@ export async function agregarServicio(solicitudId, { servicioId }) {
     return solicitudConServicio;
   });
 
-  return aRespuesta(actualizada);
+  const respuesta = aRespuesta(actualizada);
+  avisarRegistrada(respuesta);
+  return respuesta;
 }
 
 export async function quitarServicio(solicitudId, servicioId) {

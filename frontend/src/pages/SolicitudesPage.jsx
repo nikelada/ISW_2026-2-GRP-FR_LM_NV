@@ -5,7 +5,7 @@ import EstadoBadge from '../components/EstadoBadge.jsx';
 import ListaCambios from '../components/ListaCambios.jsx';
 import ResultadoDisponibilidad from '../components/ResultadoDisponibilidad.jsx';
 import SelectorLugar, { textoEspacio } from '../components/SelectorLugar.jsx';
-import SelectorTipoEvento from '../components/SelectorTipoEvento.jsx';
+import SelectorTipoEvento, { textoIncluye } from '../components/SelectorTipoEvento.jsx';
 import Antetitulo from '../components/ui/Antetitulo.jsx';
 import Aviso from '../components/ui/Aviso.jsx';
 import Boton from '../components/ui/Boton.jsx';
@@ -21,6 +21,15 @@ import * as solicitudService from '../services/solicitudService.js';
 import * as servicioService from '../services/servicioService.js';
 import { fechaMinima, formatearFecha, formatearHorario } from '../utils/fechas.js';
 import { esProduccion } from '../utils/roles.js';
+
+// Lo que pasa con la solicitud después de guardarla
+function textoGuardada({ codigo, faltantes, fechaHabilitada }) {
+  // Cuáles faltan se ve en la lista del detalle
+  const faltan = faltantes.length === 1 ? 'Falta 1 dato' : `Faltan ${faltantes.length} datos`;
+  if (faltantes.length) return `Solicitud ${codigo} guardada como pendiente. ${faltan} para registrarla.`;
+  if (!fechaHabilitada) return `Solicitud ${codigo} guardada y registrada. Ahora hay que revisar y habilitar la fecha.`;
+  return `Solicitud ${codigo} guardada y registrada, con la fecha habilitada.`;
+}
 
 const VACIO = { clienteId: '', tipoEvento: '', fecha: '', horaInicio: '', horaFin: '', cantidadPersonas: '', lugar: '', espacioId: '', requerimientosTecnicos: '' };
 
@@ -154,8 +163,7 @@ export default function SolicitudesPage({ user, params, onNavegar }) {
       setSeleccionada(guardada);
       setModo('detalle');
       setErrores({});
-      // Lucas: El toast debe tener sentido para el usuario.
-      setAviso({ tipo: 'success', texto: `Solicitud ${guardada.codigo} guardada.` });
+      setAviso({ tipo: 'success', texto: textoGuardada(guardada) });
       limpiarParametros();
       recargar();
     } catch (e) {
@@ -226,7 +234,7 @@ export default function SolicitudesPage({ user, params, onNavegar }) {
 
   return (
     <>
-      <EncabezadoPagina antetitulo="Gestión" titulo="Solicitudes de eventos" descripcion="Aquí se registran las solicitudes y se editan mientras el evento no esté confirmado. Después de confirmado, los cambios se registran en Cambios.">
+      <EncabezadoPagina antetitulo="Gestión" titulo="Solicitudes de eventos" descripcion="Aquí se registran las solicitudes y se editan mientras el evento no esté confirmado. Cuando una queda registrada, al cliente le llega un correo con el resumen. Después de confirmado, los cambios se registran en Cambios.">
         {puedeEditar && <Boton onClick={nueva}><span>Nueva solicitud</span><span aria-hidden="true">+</span></Boton>}
       </EncabezadoPagina>
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
@@ -284,7 +292,7 @@ export default function SolicitudesPage({ user, params, onNavegar }) {
                     {clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}{c.rut ? ` · ${c.rut}` : ''}</option>)}
                   </select>
                 </Campo>
-                <SelectorTipoEvento etiqueta="Tipo de evento" error={errores.tipoEvento} value={form.tipoEvento} onChange={(tipoEvento) => setForm((actual) => ({ ...actual, tipoEvento }))} />
+                <SelectorTipoEvento etiqueta="Tipo de evento" guardado={modo === 'editar' ? seleccionada : null} error={errores.tipoEvento} value={form.tipoEvento} onChange={(tipoEvento) => setForm((actual) => ({ ...actual, tipoEvento }))} />
                 <Campo etiqueta="Fecha" error={errores.fecha}><input type="date" min={fechaMinima()} {...campo('fecha')} /></Campo>
                 <div className="grid grid-cols-2 gap-3">
                   <Campo etiqueta="Hora de inicio" error={errores.horaInicio}><input type="time" {...campo('horaInicio')} /></Campo>
@@ -340,7 +348,7 @@ function DetalleSolicitud({
   const s = solicitud;
   const confirmada = s.estado === 'confirmado';
   const puedeRevisarFecha = !confirmada && s.fecha && s.horaInicio && s.horaFin;
-  // Punto de entrada de la cotización: registrada y con la fecha habilitada (RF-03)
+  // Registrada y con la fecha habilitada
   const listaParaCotizar = s.estado === 'registrada' && s.fechaHabilitada;
   const servicios = s.servicios || [];
   const idsAsociados = new Set(servicios.map((servicio) => servicio.id));
@@ -359,7 +367,11 @@ function DetalleSolicitud({
       <h2 className="mb-2 text-xl font-bold">{s.cliente.nombre}</h2>
       <div className="mb-4" data-estado-detalle><EstadoBadge estado={s.estado} fechaHabilitada={s.fechaHabilitada} /></div>
       {aviso && <Aviso tipo={aviso.tipo}><p>{aviso.texto}</p></Aviso>}
-      {confirmada ? (
+      {s.cerrado ? (
+        <Aviso tipo="success" titulo="Evento cerrado">
+          <p>Gerencia aprobó el cierre, así que ya no se puede modificar.</p>
+        </Aviso>
+      ) : confirmada ? (
         <Aviso tipo="success" titulo="Evento confirmado: ya no se edita">
           <p>Cualquier cambio que pida el cliente se registra en Cambios y lo aprueba Gerencia.</p>
         </Aviso>
@@ -374,6 +386,7 @@ function DetalleSolicitud({
       )}
       <ListaDatos datos={[
         ['Tipo de evento', s.tipoEvento || '—'],
+        ['Incluye del inventario', s.incluye.length ? textoIncluye(s.incluye) : null],
         ['Fecha', s.fecha ? formatearFecha(s.fecha) : '—'],
         ['Horario', formatearHorario(s) || '—'],
         ['Cantidad de personas', s.cantidadPersonas ?? '—'],
@@ -466,11 +479,11 @@ function DetalleSolicitud({
               disabled={!listaParaCotizar}
               onClick={onIrACotizaciones}
             >
-              <span>{listaParaCotizar ? 'Ir a cotizaciones' : 'Registra la solicitud para habilitar su cotización'}</span><span aria-hidden="true">→</span>
+              <span>{listaParaCotizar ? 'Ir a cotizaciones' : s.faltantes.length ? 'Completa la solicitud para cotizarla' : 'Habilita la fecha para cotizarla'}</span><span aria-hidden="true">→</span>
             </Boton>
           </>
         )}
-        {puedeEditar && confirmada && (
+        {puedeEditar && confirmada && !s.cerrado && (
           <Boton onClick={onRegistrarCambio}><span>Registrar cambio</span><span aria-hidden="true">→</span></Boton>
         )}
         {puedeEditar && !confirmada && (
