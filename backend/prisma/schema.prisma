@@ -128,6 +128,19 @@ model TipoEventoInventario {
   @@map("tipos_evento_inventario")
 }
 
+model ServicioInventario {
+  servicioId   Int
+  inventarioId Int
+  cantidad     Int
+  servicio     Servicio   @relation(fields: [servicioId], references: [id], onDelete: Cascade)
+  // FIXME: si se elimina un objeto incluido, eliminar() del inventario responde 500; falta decidir qué hacer
+  inventario   Inventario @relation(fields: [inventarioId], references: [id], onDelete: Restrict)
+
+  @@id([servicioId, inventarioId])
+  @@index([inventarioId])
+  @@map("servicios_inventario")
+}
+
 // Copia de lo que incluía el tipo al elegirlo
 model SolicitudInventario {
   id          Int       @id @default(autoincrement())
@@ -150,6 +163,7 @@ model Inventario {
   stockFueraServicio Int                 @default(0)
   reservas           ReservaInventario[]
   tiposEvento        TipoEventoInventario[]
+  servicios          ServicioInventario[]
   createdAt          DateTime            @default(now()) @db.Timestamp(6)
   updatedAt          DateTime            @updatedAt @db.Timestamp(6)
 
@@ -236,6 +250,8 @@ model Servicio {
   cambios        CambioServicio[]
   solicitudes    SolicitudServicio[]
   cotizaciones   DetalleCotizacion[]
+  // objetos del inventario que incluye este servicio
+  inventario     ServicioInventario[]
   createdAt      DateTime                @default(now()) @db.Timestamp(6)
   updatedAt      DateTime                @updatedAt @db.Timestamp(6)
 
