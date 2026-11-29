@@ -76,7 +76,7 @@ const columnas = [
 ];
 
 // Cambios de eventos: se registran, gerencia los revisa y después se aplican
-export default function CambiosPage({ user, params }) {
+export default function CambiosPage({ user, params, onActualizado }) {
   const produccion = esProduccion(user);
   const gerencia = esGerencia(user);
   const [filtro, setFiltro] = useState('');
@@ -98,6 +98,7 @@ export default function CambiosPage({ user, params }) {
     setAviso({ tipo, texto });
     if (params.toString()) history.replaceState(null, '', '#/cambios');
     recargar();
+    onActualizado();
   }
 
   return (

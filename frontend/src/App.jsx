@@ -49,6 +49,8 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [{ vista, params }, setRuta] = useState(leerHash);
   const [pendientes, setPendientes] = useState(0);
+  // Para contar de nuevo al revisar o aplicar un cambio
+  const [revision, setRevision] = useState(0);
   const [cotizacionesPendientes, setCotizacionesPendientes] = useState(0);
   const seccionesPermitidas = SECCIONES.filter((s) => s.roles.includes(user?.role));
   const seccionActual =
@@ -88,7 +90,7 @@ export default function App() {
       return;
     }
     cambioService.listar('pendiente').then((cambios) => setPendientes(cambios.length)).catch(() => {});
-  }, [user, vista]);
+  }, [user, vista, revision]);
 
   // Igual que Cambios: Gerencia ve cuántas cotizaciones esperan su revisión y Producción y Comercial
   // cuántas le devolvieron (modificaciones solicitadas por Gerencia o por un cambio de precio)
@@ -146,6 +148,7 @@ export default function App() {
         user={user}
         params={params}
         onNavegar={navegar}
+        onActualizado={() => setRevision((actual) => actual + 1)}
       />
     </EventosLayout>
   );
