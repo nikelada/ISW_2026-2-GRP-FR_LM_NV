@@ -83,7 +83,7 @@ export default function TiposEventoPage() {
           {error && <Aviso tipo="error" className="m-3.5">{error}</Aviso>}
           {cargando && !tipos.length
             ? <Vacio>Cargando…</Vacio>
-            : <DataTable columnas={columnas} datos={tipos} vacio="No hay tipos de evento." seleccionadoId={seleccionadoId} onSeleccionar={seleccionar} />}
+            : (!error || tipos.length > 0) && <DataTable columnas={columnas} datos={tipos} vacio="No hay tipos de evento." seleccionadoId={seleccionadoId} onSeleccionar={seleccionar} />}
         </Panel>
 
         <Panel lateral>

@@ -63,10 +63,27 @@ const columnas = [
       </>
     )
   },
-  { campo: 'fecha', titulo: 'Fecha', className: 'whitespace-nowrap', render: (s) => (s.fecha ? formatearFecha(s.fecha) : sinDato('Sin fecha')) },
-  { campo: 'horario', titulo: 'Horario', className: 'whitespace-nowrap', render: (s) => formatearHorario(s) || sinDato('Sin horario') },
-  { campo: 'cantidadPersonas', titulo: 'Personas', render: (s) => s.cantidadPersonas ?? sinDato() },
-  { campo: 'lugar', titulo: 'Lugar', render: (s) => s.lugar || sinDato() },
+  {
+    campo: 'fecha',
+    titulo: 'Fecha y horario',
+    className: 'whitespace-nowrap',
+    render: (s) => (
+      <>
+        {s.fecha ? formatearFecha(s.fecha) : sinDato('Sin fecha')}
+        <small className="block text-stone-500">{formatearHorario(s) || sinDato('Sin horario')}</small>
+      </>
+    )
+  },
+  {
+    campo: 'lugar',
+    titulo: 'Lugar',
+    render: (s) => (
+      <>
+        {s.lugar || sinDato('Sin lugar')}
+        <small className="block text-stone-500">{s.cantidadPersonas ? `${s.cantidadPersonas} personas` : sinDato('Sin cantidad')}</small>
+      </>
+    )
+  },
   { campo: 'estado', titulo: 'Estado', render: (s) => <EstadoBadge estado={s.estado} fechaHabilitada={s.fechaHabilitada} /> }
 ];
 
@@ -237,7 +254,7 @@ export default function SolicitudesPage({ user, params, onNavegar }) {
       <EncabezadoPagina antetitulo="Gestión" titulo="Solicitudes de eventos" descripcion="Aquí se registran las solicitudes y se editan mientras el evento no esté confirmado. Cuando una queda registrada, al cliente le llega un correo con el resumen. Después de confirmado, los cambios se registran en Cambios.">
         {puedeEditar && <Boton onClick={nueva}><span>Nueva solicitud</span><span aria-hidden="true">+</span></Boton>}
       </EncabezadoPagina>
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_380px]">
         <Panel>
           <div className="flex gap-2.5 border-b border-stone-200 p-3.5">
             <input type="search" placeholder="Buscar por código, cliente o tipo de evento" aria-label="Buscar solicitudes" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
@@ -251,7 +268,7 @@ export default function SolicitudesPage({ user, params, onNavegar }) {
           {error && <Aviso tipo="error" className="m-3.5">{error}</Aviso>}
           {cargando && !solicitudes.length
             ? <Vacio>Cargando…</Vacio>
-            : <DataTable columnas={columnas} datos={visibles} vacio="No hay solicitudes que coincidan con la búsqueda o el filtro." seleccionadoId={seleccionada?.id} onSeleccionar={seleccionar} />}
+            : (!error || solicitudes.length > 0) && <DataTable columnas={columnas} datos={visibles} vacio="No hay solicitudes que coincidan con la búsqueda o el filtro." seleccionadoId={seleccionada?.id} onSeleccionar={seleccionar} />}
         </Panel>
 
         <Panel lateral>

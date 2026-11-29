@@ -76,7 +76,7 @@ const columnas = [
 ];
 
 // Cambios de eventos: se registran, gerencia los revisa y después se aplican
-export default function CambiosPage({ user, params }) {
+export default function CambiosPage({ user, params, onActualizado }) {
   const produccion = esProduccion(user);
   const gerencia = esGerencia(user);
   const [filtro, setFiltro] = useState('');
@@ -98,6 +98,7 @@ export default function CambiosPage({ user, params }) {
     setAviso({ tipo, texto });
     if (params.toString()) history.replaceState(null, '', '#/cambios');
     recargar();
+    onActualizado();
   }
 
   return (
@@ -120,7 +121,7 @@ export default function CambiosPage({ user, params }) {
           {error && <Aviso tipo="error" className="m-3.5">{error}</Aviso>}
           {cargando && !cambios.length
             ? <Vacio>Cargando…</Vacio>
-            : <DataTable columnas={columnas} datos={cambios} vacio="No hay cambios registrados con este filtro." seleccionadoId={seleccionadoId} onSeleccionar={seleccionar} />}
+            : (!error || cambios.length > 0) && <DataTable columnas={columnas} datos={cambios} vacio="No hay cambios registrados con este filtro." seleccionadoId={seleccionadoId} onSeleccionar={seleccionar} />}
         </Panel>
         <Panel lateral>
           {nuevo ? (

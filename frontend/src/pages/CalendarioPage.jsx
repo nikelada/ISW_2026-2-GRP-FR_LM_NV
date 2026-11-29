@@ -10,7 +10,7 @@ import Panel from '../components/ui/Panel.jsx';
 import Vacio from '../components/ui/Vacio.jsx';
 import { useFetch } from '../hooks/useFetch.js';
 import * as calendarioService from '../services/calendarioService.js';
-import { formatearFecha, formatearHorario } from '../utils/fechas.js';
+import { fechaMinima, formatearFecha, formatearHorario } from '../utils/fechas.js';
 import { esProduccion } from '../utils/roles.js';
 
 const DIAS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
@@ -48,7 +48,7 @@ export default function CalendarioPage({ user }) {
   const hasta = aIso(dias.at(-1));
   const { datos: eventos, error } = useFetch(useCallback(() => calendarioService.listar(desde, hasta), [desde, hasta]));
 
-  const [consulta, setConsulta] = useState({ fecha: hoy, horaInicio: '', horaFin: '' });
+  const [consulta, setConsulta] = useState({ fecha: fechaMinima(), horaInicio: '', horaFin: '' });
   const [resultado, setResultado] = useState(null);
   const [revisada, setRevisada] = useState(null);
   const [errorConsulta, setErrorConsulta] = useState('');
@@ -58,10 +58,17 @@ export default function CalendarioPage({ user }) {
 
   function seleccionar(fecha) {
     setSeleccionado(fecha);
-    setConsulta({ ...consulta, fecha });
-    setResultado(null);
+    // Solo se puede consultar desde mañana
+    if (fecha >= fechaMinima()) cambiarConsulta({ fecha });
     const dia = desdeIso(fecha);
     if (dia.getMonth() !== mes.getMonth()) setMes(new Date(dia.getFullYear(), dia.getMonth(), 1));
+  }
+
+  // El resultado anterior ya no vale
+  function cambiarConsulta(datos) {
+    setConsulta({ ...consulta, ...datos });
+    setResultado(null);
+    setErrorConsulta('');
   }
 
   function cambiarMes(delta) {
@@ -166,10 +173,10 @@ export default function CalendarioPage({ user }) {
           <form className="grid gap-4 border-t border-stone-200 pt-4" aria-label="Consultar un horario" onSubmit={consultar}>
             <Antetitulo>Consultar un horario</Antetitulo>
             <p className="-mt-2 text-xs text-stone-500">Solo consulta, no guarda nada. La fecha de una solicitud se habilita desde la misma solicitud.</p>
-            <Campo etiqueta="Fecha"><input type="date" name="fecha" required value={consulta.fecha} onChange={(e) => setConsulta({ ...consulta, fecha: e.target.value })} /></Campo>
+            <Campo etiqueta="Fecha"><input type="date" name="fecha" required min={fechaMinima()} value={consulta.fecha} onChange={(e) => cambiarConsulta({ fecha: e.target.value })} /></Campo>
             <div className="grid grid-cols-2 gap-3">
-              <Campo etiqueta="Hora de inicio"><input type="time" name="horaInicio" required value={consulta.horaInicio} onChange={(e) => setConsulta({ ...consulta, horaInicio: e.target.value })} /></Campo>
-              <Campo etiqueta="Hora de término"><input type="time" name="horaFin" required value={consulta.horaFin} onChange={(e) => setConsulta({ ...consulta, horaFin: e.target.value })} /></Campo>
+              <Campo etiqueta="Hora de inicio"><input type="time" name="horaInicio" required value={consulta.horaInicio} onChange={(e) => cambiarConsulta({ horaInicio: e.target.value })} /></Campo>
+              <Campo etiqueta="Hora de término"><input type="time" name="horaFin" required value={consulta.horaFin} onChange={(e) => cambiarConsulta({ horaFin: e.target.value })} /></Campo>
             </div>
             <Boton type="submit"><span>Consultar disponibilidad</span><span aria-hidden="true">→</span></Boton>
             {errorConsulta && <Aviso tipo="error" className=""><p>{errorConsulta}</p></Aviso>}
