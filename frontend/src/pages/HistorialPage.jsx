@@ -151,7 +151,7 @@ export default function HistorialPage({ user, params }) {
             <Vacio>Busca un cliente para ver su historial.</Vacio>
           ) : cargando && !historial ? (
             <Vacio>Cargando…</Vacio>
-          ) : (
+          ) : (!error || historial) && (
             <DataTable columnas={columnasVisibles} datos={visibles} vacio={filtro ? 'No hay registros con este estado.' : 'Este cliente no tiene solicitudes registradas.'} seleccionadoId={seleccionadoId} onSeleccionar={(r) => setSeleccionadoId(r.id)} />
           )}
         </Panel>

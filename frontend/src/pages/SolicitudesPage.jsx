@@ -268,7 +268,7 @@ export default function SolicitudesPage({ user, params, onNavegar }) {
           {error && <Aviso tipo="error" className="m-3.5">{error}</Aviso>}
           {cargando && !solicitudes.length
             ? <Vacio>Cargando…</Vacio>
-            : <DataTable columnas={columnas} datos={visibles} vacio="No hay solicitudes que coincidan con la búsqueda o el filtro." seleccionadoId={seleccionada?.id} onSeleccionar={seleccionar} />}
+            : (!error || solicitudes.length > 0) && <DataTable columnas={columnas} datos={visibles} vacio="No hay solicitudes que coincidan con la búsqueda o el filtro." seleccionadoId={seleccionada?.id} onSeleccionar={seleccionar} />}
         </Panel>
 
         <Panel lateral>

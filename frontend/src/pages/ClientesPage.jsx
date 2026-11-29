@@ -107,7 +107,7 @@ export default function ClientesPage({ user, onNavegar }) {
           {error && <Aviso tipo="error" className="m-3.5">{error}</Aviso>}
           {cargando && !clientes.length
             ? <Vacio>Cargando…</Vacio>
-            : <DataTable columnas={columnas} datos={clientes} vacio="No hay clientes que coincidan con la búsqueda." seleccionadoId={editando?.id} />}
+            : (!error || clientes.length > 0) && <DataTable columnas={columnas} datos={clientes} vacio="No hay clientes que coincidan con la búsqueda." seleccionadoId={editando?.id} />}
         </Panel>
 
         {puedeEditar && (

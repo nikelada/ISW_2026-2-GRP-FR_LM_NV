@@ -120,7 +120,7 @@ export default function CambiosPage({ user, params }) {
           {error && <Aviso tipo="error" className="m-3.5">{error}</Aviso>}
           {cargando && !cambios.length
             ? <Vacio>Cargando…</Vacio>
-            : <DataTable columnas={columnas} datos={cambios} vacio="No hay cambios registrados con este filtro." seleccionadoId={seleccionadoId} onSeleccionar={seleccionar} />}
+            : (!error || cambios.length > 0) && <DataTable columnas={columnas} datos={cambios} vacio="No hay cambios registrados con este filtro." seleccionadoId={seleccionadoId} onSeleccionar={seleccionar} />}
         </Panel>
         <Panel lateral>
           {nuevo ? (
