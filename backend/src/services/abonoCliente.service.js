@@ -3,12 +3,15 @@ import { fechaActual } from '../utils/fecha.js';
 import { aRespuesta as aRespuestaCotizacion, INCLUIR_COTIZACION } from './cotizacion.service.js';
 import { aFecha, textoFecha, textoHora } from './solicitud.service.js';
 import { asegurarFechaLibre } from './calendario.service.js';
+import { avisarComprobante } from './avisoCliente.service.js';
 
 const formatoPrecio = new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 });
 // AAAA-MM-DD a dd-mm-aaaa, para los mensajes
 const fechaDDMMAAAA = (fecha) => textoFecha(fecha).split('-').reverse().join('-');
 const conflicto = (mensaje, detalles) => Object.assign(new Error(mensaje), { status: 409, ...(detalles && { detalles }) });
 const sumar = (abonos) => abonos.reduce((suma, abono) => suma + abono.monto, 0);
+// RF-08: el pago final se hace dos semanas antes del evento
+const DIAS_PAGO_FINAL = 14;
 
 const INCLUIR_CON_ABONOS = {
   ...INCLUIR_COTIZACION,
@@ -94,4 +97,56 @@ export async function registrar({ cotizacionId, monto, fecha }) {
     return confirmaEvento;
   });
   return { ...(await obtenerCotizacion(cotizacionId)), eventoConfirmado };
+}
+
+// Fecha límite del pago final: dos semanas antes del evento
+function fechaPagoFinal(fechaEvento) {
+  const limite = new Date(fechaEvento);
+  limite.setUTCDate(limite.getUTCDate() - DIAS_PAGO_FINAL);
+  return limite;
+}
+
+// RF-08: calcula el comprobante de un abono y se lo envía al cliente por correo (avisoCliente.service.js lo
+// redacta). El número y lo pagado se calculan por orden de registro (id), así el comprobante dice siempre lo
+// mismo aunque se reenvíe después o se registre otro abono con fecha anterior. No cambia la BD.
+export async function enviarComprobante(abonoId) {
+  const abono = await prisma.abonoCliente.findUnique({
+    where: { id: abonoId },
+    select: {
+      id: true,
+      monto: true,
+      fecha: true,
+      cotizacion: {
+        select: {
+          total: true,
+          abonos: { select: { id: true, monto: true }, orderBy: { id: 'asc' } },
+          solicitud: { select: { codigo: true, tipoEvento: true, fecha: true, clienteId: true, cliente: { select: { correo: true } } } }
+        }
+      }
+    }
+  });
+  if (!abono) throw Object.assign(new Error('Abono no encontrado.'), { status: 404 });
+  const { cotizacion } = abono;
+  const { solicitud } = cotizacion;
+  if (!solicitud.cliente.correo) throw conflicto('El cliente no tiene un correo registrado.');
+
+  const posicion = cotizacion.abonos.findIndex(({ id }) => id === abono.id) + 1;
+  const numero = `${solicitud.codigo}-${posicion}`;
+  const pagado = sumar(cotizacion.abonos.slice(0, posicion));
+  const enviado = await avisarComprobante({
+    clienteId: solicitud.clienteId,
+    numero,
+    codigo: solicitud.codigo,
+    evento: { tipoEvento: solicitud.tipoEvento, fecha: textoFecha(solicitud.fecha) },
+    fechaPago: textoFecha(abono.fecha),
+    monto: abono.monto,
+    total: cotizacion.total,
+    pagado,
+    saldo: Math.max(cotizacion.total - pagado, 0),
+    fechaLimite: textoFecha(fechaPagoFinal(solicitud.fecha))
+  });
+  if (!enviado) {
+    throw Object.assign(new Error('No se pudo enviar el comprobante. Inténtalo de nuevo; si sigue fallando, avisa al administrador.'), { status: 503 });
+  }
+  return { correo: solicitud.cliente.correo, numero };
 }

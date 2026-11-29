@@ -12,6 +12,7 @@ const valorTexto = (campo, valor) => {
 };
 const escapar = (texto) => String(texto).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const descripcionEvento = (evento) => `${evento.tipoEvento} del ${fechaTexto(evento.fecha)}`;
+const formatoPrecio = new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 });
 
 // "Lugar: Hotel Plaza → Terraza Norte"
 function lineas(campos, antes, despues) {
@@ -94,4 +95,24 @@ export function avisarAplicado(cambio) {
   return enviar(cambio.evento.clienteId, `Tu evento ya tiene el cambio ${cambio.codigo}`, [
     `Ya aplicamos el cambio ${cambio.codigo} a tu evento (${descripcionEvento(cambio.evento)}). Así quedó:`
   ], datos);
+}
+
+// Cuando se envía el comprobante de un abono (RF-08). Los montos y fechas ya vienen calculados desde abonoCliente.service.js
+export function avisarComprobante(comprobante) {
+  const { clienteId, numero, codigo, evento, fechaPago, monto, total, pagado, saldo, fechaLimite } = comprobante;
+  return enviar(clienteId, `Comprobante de pago N° ${numero}`, [
+    `Comprobante de pago N° ${numero}.`,
+    'Recibimos tu pago. Este es el detalle:'
+  ], [
+    `Solicitud: ${codigo}`,
+    `Evento: ${descripcionEvento(evento)}`,
+    `Fecha del pago: ${fechaTexto(fechaPago)}`,
+    `Monto pagado: ${formatoPrecio.format(monto)}`,
+    // En el sistema se asume que todos los pagos son por transferencia
+    'Medio de pago: Transferencia',
+    `Total del evento: ${formatoPrecio.format(total)}`,
+    `Total pagado: ${formatoPrecio.format(pagado)}`,
+    `Saldo pendiente: ${formatoPrecio.format(saldo)}`,
+    ...(saldo > 0 ? [`Fecha límite de pago: ${fechaTexto(fechaLimite)} (dos semanas antes del evento)`] : [])
+  ]);
 }

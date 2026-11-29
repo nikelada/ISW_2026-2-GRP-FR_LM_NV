@@ -8,6 +8,14 @@ export async function listar(_req, res, next) {
   }
 }
 
+export async function enviarComprobante(req, res, next) {
+  try {
+    res.json(await abonoClienteService.enviarComprobante(req.params.id));
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function registrar(req, res, next) {
   try {
     res.status(201).json(await abonoClienteService.registrar(req.body));
