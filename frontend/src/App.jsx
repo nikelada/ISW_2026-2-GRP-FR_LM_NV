@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import EventosLayout from './components/EventosLayout.jsx';
+import AbonosPage from './pages/AbonosPage.jsx';
 import AuthPage from './pages/AuthPage.jsx';
 import CalendarioPage from './pages/CalendarioPage.jsx';
 import CambiosPage from './pages/CambiosPage.jsx';
@@ -13,7 +14,8 @@ import OperacionesPage from './pages/OperacionesPage.jsx';
 import UbicacionesPage from './pages/UbicacionesPage.jsx';
 import { getCurrentUser } from './services/authService.js';
 import * as cambioService from './services/cambioService.js';
-import { esGerencia } from './utils/roles.js';
+import * as cotizacionService from './services/cotizacionService.js';
+import { esGerencia, esProduccion } from './utils/roles.js';
 import { clearSession, getStoredSession } from './utils/session.js';
 
 // Secciones del menú en el orden del proceso
@@ -25,6 +27,7 @@ const SECCIONES = [
   { clave: 'historial', titulo: 'Historial', Pagina: HistorialPage, roles: ['usuario', 'admin'] },
   { clave: 'servicios', titulo: 'Servicios', Pagina: ServiciosPage, roles: ['usuario', 'manager', 'admin'] },
   { clave: 'cotizaciones', titulo: 'Cotizaciones', Pagina: CotizacionesPage, roles: ['usuario', 'manager', 'admin'] },
+  { clave: 'abonos', titulo: 'Abonos', Pagina: AbonosPage, roles: ['usuario', 'admin'] },
   { clave: 'inventario', titulo: 'Inventario', Pagina: InventarioPage, roles: ['manager', 'admin'] },
   { clave: 'ubicaciones', titulo: 'Ubicaciones', Pagina: UbicacionesPage, roles: ['admin'] },
   { clave: 'operaciones', titulo: 'Operaciones', Pagina: OperacionesPage, roles: ['manager', 'admin'] }
@@ -42,6 +45,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [{ vista, params }, setRuta] = useState(leerHash);
   const [pendientes, setPendientes] = useState(0);
+  const [cotizacionesPendientes, setCotizacionesPendientes] = useState(0);
   const seccionesPermitidas = SECCIONES.filter((s) => s.roles.includes(user?.role));
   const seccionActual =
     seccionesPermitidas.find((s) => s.clave === vista) ?? seccionesPermitidas[0];
@@ -78,6 +82,19 @@ export default function App() {
     cambioService.listar('pendiente').then((cambios) => setPendientes(cambios.length)).catch(() => {});
   }, [user, vista]);
 
+  // Igual que Cambios: Gerencia ve cuántas cotizaciones esperan su revisión y Producción y Comercial
+  // cuántas le devolvieron (modificaciones solicitadas por Gerencia o por un cambio de precio)
+  useEffect(() => {
+    const contar = (estado) => cotizacionService.listar({ estado }).then((cotizaciones) => cotizaciones.length);
+    const conteos = [
+      esGerencia(user) ? contar('pendiente_revision') : 0,
+      esProduccion(user) ? contar('modificaciones_solicitadas') : 0
+    ];
+    Promise.all(conteos)
+      .then(([enRevision, devueltas]) => setCotizacionesPendientes(enRevision + devueltas))
+      .catch(() => {});
+  }, [user, vista]);
+
   function navegar(ruta) {
     location.hash = `/${ruta}`;
   }
@@ -94,11 +111,11 @@ export default function App() {
 
   if (!seccionActual) return <p>Este usuario no tiene pestañas disponibles.</p>;
 
-  const secciones = seccionesPermitidas.map((s) =>
-    s.clave === 'cambios' && pendientes
-      ? { ...s, titulo: `Cambios (${pendientes})` }
-      : s
-  );
+  const secciones = seccionesPermitidas.map((s) => {
+    if (s.clave === 'cambios' && pendientes) return { ...s, titulo: `Cambios (${pendientes})` };
+    if (s.clave === 'cotizaciones' && cotizacionesPendientes) return { ...s, titulo: `Cotizaciones (${cotizacionesPendientes})` };
+    return s;
+  });
 
   return (
     <EventosLayout
