@@ -495,7 +495,8 @@ async function main() {
         {
           cambios: { lugar: 'Terraza del hotel', cantidadPersonas: 60 },
           motivo: 'La empresa quiere invitar a más colaboradores.',
-          estado: 'rechazado'
+          estado: 'rechazado',
+          motivoRechazo: 'El salón pedido no tiene capacidad para esa cantidad de personas.'
         },
         {
           cambios: { horaFin: '15:00' },

@@ -181,6 +181,8 @@ model SolicitudCambio {
   revisionOtrosEventos Boolean           @default(false)
   revisadoPor          String?           @db.VarChar(150)
   revisadoEn           DateTime?         @db.Timestamp(6)
+  // lo escribe gerencia al rechazar
+  motivoRechazo        String?           @db.Text
   // se llena cuando el cambio se aplica al evento
   aplicadoPor          String?           @db.VarChar(150)
   aplicadoEn           DateTime?         @db.Timestamp(6)

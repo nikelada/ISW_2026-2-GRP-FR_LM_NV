@@ -233,6 +233,9 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
   const [error, setError] = useState('');
   const [resultado, setResultado] = useState(null);
   const [procesando, setProcesando] = useState(false);
+  const [rechazando, setRechazando] = useState(false);
+  const [motivoRechazo, setMotivoRechazo] = useState('');
+  const [errorMotivo, setErrorMotivo] = useState('');
   const todosRevisados = FACTORES.every(({ clave }) => factores[clave]);
   const { evento } = cambio;
   // Lo que tenía el evento antes de aplicar el cambio
@@ -240,14 +243,16 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
 
   async function revisar(decision) {
     setError('');
+    setErrorMotivo('');
     setProcesando(true);
     try {
-      const revisado = await cambioService.revisar(cambio.id, { decision, ...factores });
+      const revisado = await cambioService.revisar(cambio.id, { decision, ...factores, motivoRechazo });
       onTerminar(revisado, decision === 'aprobar'
         ? 'Cambio aprobado: Producción y Comercial puede aplicarlo al evento.'
         : 'Cambio rechazado: el evento mantiene su información actual.');
     } catch (e) {
-      setError(e.message);
+      if (e.data?.errores?.motivoRechazo) setErrorMotivo(e.data.errores.motivoRechazo);
+      else setError(e.message);
     } finally {
       setProcesando(false);
     }
@@ -315,6 +320,7 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
       )}
       {cambio.estado === 'rechazado' && (
         <Aviso tipo="success" titulo="Cambio rechazado">
+          {cambio.motivoRechazo && <p className="whitespace-pre-line">Motivo: {cambio.motivoRechazo}</p>}
           <p>El evento mantiene su información actual.</p>
         </Aviso>
       )}
@@ -340,11 +346,26 @@ function DetalleCambio({ cambio, aviso, gerencia, produccion, onTerminar }) {
                   </div>
                 );
               })}
-              <p className="text-xs text-stone-500">Para aprobar, los cuatro factores deben estar revisados.</p>
-              <div className="flex gap-2.5">
-                <Boton className="flex-1" disabled={!todosRevisados || procesando || evento.cerrado} onClick={() => revisar('aprobar')}><span>Aprobar</span><span aria-hidden="true">✓</span></Boton>
-                <Boton variante="secundario" disabled={procesando} onClick={() => revisar('rechazar')}>Rechazar</Boton>
-              </div>
+              {rechazando ? (
+                <>
+                  <Campo etiqueta="Motivo del rechazo" error={errorMotivo}>
+                    <textarea name="motivoRechazo" rows={3} maxLength={1000} value={motivoRechazo} onChange={(e) => setMotivoRechazo(e.target.value)} />
+                  </Campo>
+                  <p className="text-xs text-stone-500">El cliente lo va a leer en el correo.</p>
+                  <div className="flex gap-2.5">
+                    <Boton className="flex-1" disabled={procesando} onClick={() => revisar('rechazar')}>Confirmar rechazo</Boton>
+                    <Boton variante="secundario" disabled={procesando} onClick={() => setRechazando(false)}>Volver</Boton>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-stone-500">Para aprobar, los cuatro factores deben estar revisados.</p>
+                  <div className="flex gap-2.5">
+                    <Boton className="flex-1" disabled={!todosRevisados || procesando || evento.cerrado} onClick={() => revisar('aprobar')}><span>Aprobar</span><span aria-hidden="true">✓</span></Boton>
+                    <Boton variante="secundario" disabled={procesando} onClick={() => setRechazando(true)}>Rechazar</Boton>
+                  </div>
+                </>
+              )}
             </div>
           ) : (
             <p className="text-xs text-stone-500">Pendiente de revisión por Gerencia.</p>

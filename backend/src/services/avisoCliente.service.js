@@ -82,6 +82,7 @@ export function avisarRevision(cambio) {
   }
   return enviar(evento.clienteId, `Cambio ${codigo} no aprobado`, [
     `Revisamos el cambio que pediste para tu evento (${descripcionEvento(evento)}) y no fue aprobado.`,
+    `Motivo: ${cambio.motivoRechazo}`,
     'Tu evento se mantiene como estaba. Lo que habías pedido:'
   ], datos);
 }
