@@ -11,6 +11,7 @@ import ListaDatos from '../components/ui/ListaDatos.jsx';
 import Panel from '../components/ui/Panel.jsx';
 import Vacio from '../components/ui/Vacio.jsx';
 import { useFetch } from '../hooks/useFetch.js';
+import * as inventarioService from '../services/inventarioService.js';
 import * as servicioService from '../services/servicioService.js';
 import * as tipoServicioService from '../services/tipoServicioService.js';
 import { esGerencia, esProduccion } from '../utils/roles.js';
@@ -21,9 +22,14 @@ const SERVICIO_VACIO = {
   nombre: '',
   descripcion: '',
   precio: '',
-  tipoPrecio: 'fijo'
+  tipoPrecio: 'fijo',
+  // Objetos del inventario incluidos, como filas del formulario (texto)
+  items: []
 };
 const CAMBIO_PRECIO_VACIO = { precio: '', tipoPrecio: 'fijo' };
+const FILA_VACIA = { inventarioId: '', cantidad: '' };
+// Los reutilizables se devuelven después del evento; los demás se gastan en cada evento
+const usoObjeto = (objeto) => (objeto.reutilizable ? 'Reutilizable' : 'Se consume');
 
 const formatoPrecio = new Intl.NumberFormat('es-CL', {
   style: 'currency',
@@ -104,6 +110,8 @@ export default function ServiciosPage({ user }) {
     error: errorServicios,
     recargar: recargarServicios
   } = useFetch(useCallback(() => servicioService.listar({ incluirInactivos: mostrarInactivos }), [mostrarInactivos]));
+  // Solo quien edita necesita la lista del inventario para elegir objetos
+  const { datos: inventario } = useFetch(useCallback(() => (puedeEditar ? inventarioService.listar() : Promise.resolve([])), [puedeEditar]));
 
   const serviciosFiltrados = useMemo(
     () => (tipoServicioId
@@ -172,7 +180,8 @@ export default function ServiciosPage({ user }) {
       ...SERVICIO_VACIO,
       tipoServicioId: String(seleccionado.tipoServicioId),
       nombre: seleccionado.nombre,
-      descripcion: seleccionado.descripcion || ''
+      descripcion: seleccionado.descripcion || '',
+      items: seleccionado.incluye.map(({ inventarioId, cantidad }) => ({ inventarioId: String(inventarioId), cantidad: String(cantidad) }))
     });
     setErroresServicio({});
     setAvisoServicio(null);
@@ -222,14 +231,17 @@ export default function ServiciosPage({ user }) {
     event.preventDefault();
     setGuardandoServicio(true);
     setAvisoServicio(null);
+    // Las filas de objetos que quedaron en blanco no se envían
+    const items = formServicio.items.filter((fila) => fila.inventarioId || fila.cantidad);
     try {
       const guardado = editandoServicio
         ? await servicioService.actualizar(seleccionado.id, {
           tipoServicioId: formServicio.tipoServicioId,
           nombre: formServicio.nombre,
-          descripcion: formServicio.descripcion
+          descripcion: formServicio.descripcion,
+          items
         })
-        : await servicioService.crear(formServicio);
+        : await servicioService.crear({ ...formServicio, items });
       setSeleccionado(guardado);
       setCreandoServicio(false);
       setEditandoServicio(false);
@@ -426,6 +438,7 @@ export default function ServiciosPage({ user }) {
             {creandoServicio || editandoServicio ? (
               <FormularioServicio
                 tipos={tipos}
+                inventario={inventario}
                 form={formServicio}
                 setForm={setFormServicio}
                 errores={erroresServicio}
@@ -462,7 +475,7 @@ export default function ServiciosPage({ user }) {
   );
 }
 
-function FormularioServicio({ tipos, form, setForm, errores, aviso, guardando, onGuardar, onCancelar, editando }) {
+function FormularioServicio({ tipos, inventario, form, setForm, errores, aviso, guardando, onGuardar, onCancelar, editando }) {
   const campo = (nombre) => ({
     name: nombre,
     value: form[nombre],
@@ -506,7 +519,13 @@ function FormularioServicio({ tipos, form, setForm, errores, aviso, guardando, o
             </Campo>
           </>
         )}
-        <p className="text-xs text-stone-500">Todos los campos son obligatorios.</p>
+        <ObjetosIncluidos
+          filas={form.items}
+          cambiarFilas={(cambio) => setForm((actual) => ({ ...actual, items: cambio(actual.items) }))}
+          inventario={inventario}
+          error={errores.items}
+        />
+        <p className="text-xs text-stone-500">Todos los campos son obligatorios, salvo los objetos del inventario.</p>
         <div className="flex gap-2.5">
           <Boton type="submit" className="flex-1" disabled={guardando || !tipos.length}>
             <span>{guardando ? 'Guardando…' : editando ? 'Guardar cambios' : 'Registrar servicio'}</span><span aria-hidden="true">→</span>
@@ -597,6 +616,24 @@ function DetalleServicio({ servicio, puedeEditar, onEditar, onEditarPrecio, onCa
         ['Cobro', labelTipoPrecio(version?.tipoPrecio)]
       ]} />
       {!version && <Aviso tipo="warning">Este servicio no tiene una versión de precio activa.</Aviso>}
+      <section className="mb-4" aria-label="Incluye del inventario">
+        <Antetitulo className="mb-1.5">Incluye del inventario</Antetitulo>
+        {servicio.incluye.length ? (
+          <ul className="grid gap-1 text-sm">
+            {servicio.incluye.map((objeto) => (
+              <li key={objeto.inventarioId} className="flex justify-between gap-3">
+                <span>
+                  {objeto.nombre}
+                  <span className="ml-1.5 text-xs text-stone-500">· {usoObjeto(objeto)}</span>
+                </span>
+                <span className="shrink-0 text-stone-500">× {objeto.cantidad}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-stone-500">No incluye objetos del inventario.</p>
+        )}
+      </section>
       {puedeEditar && servicio.activo && (
         <>
           <div className="flex gap-2.5">
@@ -614,5 +651,49 @@ function DetalleServicio({ servicio, puedeEditar, onEditar, onEditarPrecio, onCa
         </Boton>
       )}
     </>
+  );
+}
+
+// Objetos del inventario que incluye el servicio, igual que en Tipos de evento.
+// Se guardan junto con el resto del formulario
+function ObjetosIncluidos({ filas, cambiarFilas, inventario, error }) {
+  const categorias = [...new Set(inventario.map((objeto) => objeto.categoria))];
+  const elegidos = new Set(filas.map((fila) => fila.inventarioId));
+  const cambiar = (indice, datos) => cambiarFilas((actuales) => actuales.map((fila, i) => (i === indice ? { ...fila, ...datos } : fila)));
+
+  return (
+    <fieldset className="grid gap-2">
+      <legend className="mb-1 text-xs font-semibold text-stone-600">Incluye del inventario</legend>
+      {filas.length ? (
+        <ul className="grid gap-2" aria-label="Objetos incluidos">
+          {filas.map((fila, indice) => {
+            const objeto = inventario.find((o) => String(o.id) === fila.inventarioId);
+            return (
+              <li key={indice} className="grid gap-1 rounded-md border border-stone-200 p-2.5">
+                <div className="flex items-center gap-2">
+                  <select aria-label="Objeto" value={fila.inventarioId} onChange={(e) => cambiar(indice, { inventarioId: e.target.value })}>
+                    <option value="">Selecciona un objeto</option>
+                    {categorias.map((categoria) => (
+                      <optgroup key={categoria} label={categoria}>
+                        {inventario.filter((o) => o.categoria === categoria).map((o) => (
+                          <option key={o.id} value={o.id} disabled={elegidos.has(String(o.id)) && String(o.id) !== fila.inventarioId}>{o.nombre}</option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                  <input type="number" aria-label="Cantidad" className="w-20 shrink-0" min="1" max={objeto?.stock} step="1" placeholder="Cant." value={fila.cantidad} onChange={(e) => cambiar(indice, { cantidad: e.target.value })} />
+                  <Boton variante="enlace" className="shrink-0" onClick={() => cambiarFilas((actuales) => actuales.filter((_, i) => i !== indice))}>Quitar</Boton>
+                </div>
+                {objeto && <span className="text-xs text-stone-500">En stock: {objeto.stock} · {usoObjeto(objeto)}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="rounded-md bg-stone-50 px-3 py-2 text-sm text-stone-500">No incluye objetos del inventario.</p>
+      )}
+      <Boton variante="enlace" className="justify-self-start" onClick={() => cambiarFilas((actuales) => [...actuales, FILA_VACIA])}>+ Agregar objeto</Boton>
+      {error && <span className="text-xs font-medium text-red-700" data-campo-error>{error}</span>}
+    </fieldset>
   );
 }
