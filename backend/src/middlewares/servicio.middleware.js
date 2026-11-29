@@ -18,8 +18,7 @@ function datosBase(req) {
   return {
     tipoServicioId: Number(req.body.tipoServicioId),
     nombre: String(req.body.nombre || '').trim(),
-    descripcion: textoOpcional(req.body.descripcion),
-    activo: req.body.activo === undefined ? true : req.body.activo
+    descripcion: textoOpcional(req.body.descripcion)
   };
 }
 
@@ -34,7 +33,6 @@ function validarBase(datos) {
   else if (datos.descripcion.length > 1000) {
     errores.descripcion = 'La descripción no puede superar 1000 caracteres.';
   }
-  if (typeof datos.activo !== 'boolean') errores.activo = 'El estado activo debe ser verdadero o falso.';
   return errores;
 }
 
@@ -43,8 +41,10 @@ export function validarServicio(req, res, next) {
   const datos = datosBase(req);
   const tipoPrecio = String(req.body.tipoPrecio || '').trim();
   const precio = precioEnteroPositivo(req.body.precio);
+  const activo = req.body.activo === undefined ? true : req.body.activo;
   const errores = validarBase(datos);
 
+  if (typeof activo !== 'boolean') errores.activo = 'El estado activo debe ser verdadero o falso.';
   if (!TIPOS_PRECIO.includes(tipoPrecio)) errores.tipoPrecio = 'El tipo de precio debe ser fijo o por_hora.';
   if (precio === null) errores.precio = MENSAJE_PRECIO;
 
@@ -52,7 +52,7 @@ export function validarServicio(req, res, next) {
     return res.status(400).json({ message: 'Revisa los datos del servicio.', errores });
   }
 
-  req.body = { ...datos, tipoPrecio, precio };
+  req.body = { ...datos, activo, tipoPrecio, precio };
   next();
 }
 
@@ -61,6 +61,12 @@ export function validarActualizacionServicio(req, res, next) {
   if (Object.hasOwn(req.body, 'precio') || Object.hasOwn(req.body, 'tipoPrecio')) {
     return res.status(409).json({
       message: 'Los cambios de precio o tipo de precio requieren aprobación de Gerencia.'
+    });
+  }
+  // Así un PUT que no traiga activo no reactiva el servicio sin querer
+  if (Object.hasOwn(req.body, 'activo')) {
+    return res.status(400).json({
+      message: 'El estado del servicio se cambia con PATCH /api/servicios/:id/desactivar o /activar.'
     });
   }
 

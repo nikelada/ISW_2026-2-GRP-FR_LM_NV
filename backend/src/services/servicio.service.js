@@ -89,3 +89,22 @@ export async function actualizar(id, datos) {
   });
   return aRespuesta(servicio);
 }
+
+// Inactivo no se puede agregar a solicitudes ni usar en cotizaciones nuevas.
+// Las cotizaciones ya creadas no cambian
+export async function cambiarEstado(id, activo) {
+  const actual = await obtenerModeloPorId(id);
+  if (actual.activo === activo) {
+    throw Object.assign(new Error(activo ? 'El servicio ya está activo.' : 'El servicio ya está inactivo.'), {
+      status: 409
+    });
+  }
+  // Reactivarlo solo sirve si su tipo sigue activo
+  if (activo) await asegurarTipoDisponible(actual.tipoServicioId);
+  const servicio = await prisma.servicio.update({
+    where: { id },
+    data: { activo },
+    include: INCLUIR_SERVICIO
+  });
+  return aRespuesta(servicio);
+}

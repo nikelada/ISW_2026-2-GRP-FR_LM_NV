@@ -43,4 +43,7 @@ router.put(
   servicioController.actualizar
 );
 
+router.patch('/:id/desactivar', autorizarRol(ROLES_PRODUCCION), validarId, servicioController.desactivar);
+router.patch('/:id/activar', autorizarRol(ROLES_PRODUCCION), validarId, servicioController.activar);
+
 export default router;
