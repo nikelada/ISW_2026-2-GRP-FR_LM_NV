@@ -127,6 +127,9 @@ function DetalleAbonos({ cotizacion: c, onRegistrado }) {
   const [errores, setErrores] = useState({});
   const [error, setError] = useState('');
   const [registrando, setRegistrando] = useState(false);
+  // abono cuyo comprobante se está enviando y el resultado del último envío
+  const [enviandoId, setEnviandoId] = useState(null);
+  const [avisoComprobante, setAvisoComprobante] = useState(null);
   const pagada = c.saldoPendiente <= 0;
 
   async function registrar(event) {
@@ -144,6 +147,19 @@ function DetalleAbonos({ cotizacion: c, onRegistrado }) {
       setError(e.message);
     } finally {
       setRegistrando(false);
+    }
+  }
+
+  async function enviarComprobante(abono) {
+    setEnviandoId(abono.id);
+    setAvisoComprobante(null);
+    try {
+      const { correo, numero } = await abonoClienteService.enviarComprobante(abono.id);
+      setAvisoComprobante({ tipo: 'success', texto: `Comprobante N° ${numero} (abono del ${fechaDDMMAAAA(abono.fecha)}) enviado a ${correo}.` });
+    } catch (e) {
+      setAvisoComprobante({ tipo: 'error', texto: e.message });
+    } finally {
+      setEnviandoId(null);
     }
   }
 
@@ -176,9 +192,17 @@ function DetalleAbonos({ cotizacion: c, onRegistrado }) {
           {c.abonos.length ? (
             <ul className="mt-2 grid gap-1 rounded-md bg-stone-50 px-3 py-2 text-xs">
               {c.abonos.map((abono) => (
-                <li key={abono.id} className="flex justify-between">
+                <li key={abono.id} className="flex items-center justify-between gap-2">
                   <span className="text-stone-600">{fechaDDMMAAAA(abono.fecha)}</span>
-                  <span className="whitespace-nowrap">{formatoPrecio.format(abono.monto)}</span>
+                  <span className="ml-auto whitespace-nowrap">{formatoPrecio.format(abono.monto)}</span>
+                  <Boton
+                    variante="enlace"
+                    disabled={enviandoId !== null}
+                    aria-label={`Enviar comprobante del abono del ${fechaDDMMAAAA(abono.fecha)}`}
+                    onClick={() => enviarComprobante(abono)}
+                  >
+                    {enviandoId === abono.id ? 'Enviando…' : 'Enviar comprobante'}
+                  </Boton>
                 </li>
               ))}
             </ul>
@@ -186,6 +210,7 @@ function DetalleAbonos({ cotizacion: c, onRegistrado }) {
             <p className="mt-2 rounded-md bg-stone-50 px-3 py-2 text-xs text-stone-500">Sin abonos registrados.</p>
           )}
         </details>
+        {avisoComprobante && <Aviso tipo={avisoComprobante.tipo} className="mb-0">{avisoComprobante.texto}</Aviso>}
         <p className="flex justify-between">
           <span className="text-stone-600">Saldo pendiente</span>
           <span className="whitespace-nowrap font-medium">{formatoPrecio.format(c.saldoPendiente)}</span>
