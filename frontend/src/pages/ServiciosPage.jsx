@@ -4,6 +4,7 @@ import DataTable from '../components/DataTable.jsx';
 import EncabezadoPagina from '../components/EncabezadoPagina.jsx';
 import Antetitulo from '../components/ui/Antetitulo.jsx';
 import Aviso from '../components/ui/Aviso.jsx';
+import Badge from '../components/ui/Badge.jsx';
 import Boton from '../components/ui/Boton.jsx';
 import Campo from '../components/ui/Campo.jsx';
 import ListaDatos from '../components/ui/ListaDatos.jsx';
@@ -38,7 +39,16 @@ const LABEL_TIPO_PRECIO = {
 const labelTipoPrecio = (tipoPrecio) => LABEL_TIPO_PRECIO[tipoPrecio] || tipoPrecio || '—';
 
 const columnasServicios = [
-  { campo: 'nombre', titulo: 'Servicio', render: (s) => <strong>{s.nombre}</strong> },
+  {
+    campo: 'nombre',
+    titulo: 'Servicio',
+    render: (s) => (
+      <>
+        <strong className="mr-2">{s.nombre}</strong>
+        {!s.activo && <Badge color="rojo">Inactivo</Badge>}
+      </>
+    )
+  },
   { campo: 'tipoServicio', titulo: 'Tipo', render: (s) => s.tipoServicio.nombre },
   {
     campo: 'precio',
@@ -75,6 +85,8 @@ export default function ServiciosPage({ user }) {
   const [avisoServicio, setAvisoServicio] = useState(null);
   const [guardandoServicio, setGuardandoServicio] = useState(false);
   const [guardandoCambioPrecio, setGuardandoCambioPrecio] = useState(false);
+  const [mostrarInactivos, setMostrarInactivos] = useState(false);
+  const [cambiandoEstado, setCambiandoEstado] = useState(false);
   const [creandoTipo, setCreandoTipo] = useState(false);
   const [formTipo, setFormTipo] = useState(TIPO_VACIO);
   const [erroresTipo, setErroresTipo] = useState({});
@@ -91,7 +103,7 @@ export default function ServiciosPage({ user }) {
     cargando,
     error: errorServicios,
     recargar: recargarServicios
-  } = useFetch(useCallback(() => servicioService.listar(), []));
+  } = useFetch(useCallback(() => servicioService.listar({ incluirInactivos: mostrarInactivos }), [mostrarInactivos]));
 
   const serviciosFiltrados = useMemo(
     () => (tipoServicioId
@@ -102,7 +114,8 @@ export default function ServiciosPage({ user }) {
   const tiposConCantidad = useMemo(
     () => tipos.map((tipo) => ({
       ...tipo,
-      cantidadServicios: servicios.filter((servicio) => servicio.tipoServicioId === tipo.id).length
+      // Solo los activos, para que no cambie al marcar Mostrar inactivos
+      cantidadServicios: servicios.filter((servicio) => servicio.activo && servicio.tipoServicioId === tipo.id).length
     })),
     [tipos, servicios]
   );
@@ -214,8 +227,7 @@ export default function ServiciosPage({ user }) {
         ? await servicioService.actualizar(seleccionado.id, {
           tipoServicioId: formServicio.tipoServicioId,
           nombre: formServicio.nombre,
-          descripcion: formServicio.descripcion,
-          activo: seleccionado.activo
+          descripcion: formServicio.descripcion
         })
         : await servicioService.crear(formServicio);
       setSeleccionado(guardado);
@@ -235,6 +247,30 @@ export default function ServiciosPage({ user }) {
       setAvisoServicio({ tipo: 'error', texto: error.message });
     } finally {
       setGuardandoServicio(false);
+    }
+  }
+
+  async function cambiarEstado() {
+    const { activo, nombre } = seleccionado;
+    if (activo && !window.confirm(`¿Desactivar «${nombre}»? No se podrá agregar a solicitudes ni usar en cotizaciones nuevas.`)) return;
+    setCambiandoEstado(true);
+    setAvisoServicio(null);
+    try {
+      const actualizado = activo
+        ? await servicioService.desactivar(seleccionado.id)
+        : await servicioService.activar(seleccionado.id);
+      setSeleccionado(actualizado);
+      setAvisoServicio({
+        tipo: 'success',
+        texto: actualizado.activo
+          ? `Servicio «${nombre}» reactivado.`
+          : `Servicio «${nombre}» desactivado.${mostrarInactivos ? '' : ' Para volver a verlo, marca «Mostrar inactivos».'}`
+      });
+      recargarServicios();
+    } catch (error) {
+      setAvisoServicio({ tipo: 'error', texto: error.message });
+    } finally {
+      setCambiandoEstado(false);
     }
   }
 
@@ -356,6 +392,16 @@ export default function ServiciosPage({ user }) {
               <option value="">Todos los tipos</option>
               {tipos.map((tipo) => <option key={tipo.id} value={tipo.id}>{tipo.nombre}</option>)}
             </select>
+            {puedeEditar && (
+              <label className="flex items-center gap-2 text-sm text-stone-800">
+                <input
+                  type="checkbox"
+                  checked={mostrarInactivos}
+                  onChange={(event) => setMostrarInactivos(event.target.checked)}
+                />
+                Mostrar inactivos
+              </label>
+            )}
           </div>
           {(errorTipos || errorServicios) && (
             <Aviso tipo="error" className="m-3.5">{errorTipos || errorServicios}</Aviso>
@@ -405,6 +451,8 @@ export default function ServiciosPage({ user }) {
                 puedeEditar={puedeEditar}
                 onEditar={editarServicio}
                 onEditarPrecio={editarPrecio}
+                onCambiarEstado={cambiarEstado}
+                cambiandoEstado={cambiandoEstado}
               />
             )}
           </Panel>
@@ -525,7 +573,7 @@ function InputPrecio({ value, onChange }) {
   );
 }
 
-function DetalleServicio({ servicio, puedeEditar, onEditar, onEditarPrecio }) {
+function DetalleServicio({ servicio, puedeEditar, onEditar, onEditarPrecio, onCambiarEstado, cambiandoEstado }) {
   if (!servicio) {
     return (
       <>
@@ -540,17 +588,30 @@ function DetalleServicio({ servicio, puedeEditar, onEditar, onEditarPrecio }) {
     <>
       <Antetitulo className="mb-2">{servicio.tipoServicio.nombre}</Antetitulo>
       <h2 className="mb-2 text-xl font-bold">{servicio.nombre}</h2>
+      {!servicio.activo && (
+        <Aviso tipo="warning">Servicio inactivo: no se puede agregar a solicitudes ni usar en cotizaciones nuevas.</Aviso>
+      )}
       <ListaDatos datos={[
         ['Descripción', servicio.descripcion || '—'],
         ['Precio', version ? formatoPrecio.format(version.precio) : '—'],
         ['Cobro', labelTipoPrecio(version?.tipoPrecio)]
       ]} />
       {!version && <Aviso tipo="warning">Este servicio no tiene una versión de precio activa.</Aviso>}
-      {puedeEditar && (
-        <div className="flex gap-2.5">
-          <Boton className="flex-1" onClick={onEditar}><span className="block w-full text-center">Editar servicio</span></Boton>
-          <Boton className="flex-1" variante="secundario" onClick={onEditarPrecio}><span className="block w-full text-center">Editar precio</span></Boton>
-        </div>
+      {puedeEditar && servicio.activo && (
+        <>
+          <div className="flex gap-2.5">
+            <Boton className="flex-1" onClick={onEditar}><span className="block w-full text-center">Editar servicio</span></Boton>
+            <Boton className="flex-1" variante="secundario" onClick={onEditarPrecio}><span className="block w-full text-center">Editar precio</span></Boton>
+          </div>
+          <Boton variante="enlace" className="mt-3" onClick={onCambiarEstado} disabled={cambiandoEstado}>
+            {cambiandoEstado ? 'Desactivando…' : 'Desactivar servicio'}
+          </Boton>
+        </>
+      )}
+      {puedeEditar && !servicio.activo && (
+        <Boton className="w-full" onClick={onCambiarEstado} disabled={cambiandoEstado}>
+          <span className="block w-full text-center">{cambiandoEstado ? 'Reactivando…' : 'Reactivar servicio'}</span>
+        </Boton>
       )}
     </>
   );
