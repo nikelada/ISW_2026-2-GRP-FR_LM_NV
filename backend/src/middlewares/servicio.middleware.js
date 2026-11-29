@@ -1,6 +1,8 @@
 const TIPOS_PRECIO = ['fijo', 'por_hora'];
 const PRECIO_MAXIMO = 10000000;
 const MENSAJE_PRECIO = 'El precio debe ser un entero entre 1 y 10.000.000.';
+const MAXIMO_OBJETOS = 50;
+const MAXIMO_CANTIDAD = 10000;
 
 function precioEnteroPositivo(valor) {
   const texto = String(valor ?? '').trim();
@@ -36,15 +38,32 @@ function validarBase(datos) {
   return errores;
 }
 
+// Objetos del inventario que incluye el servicio. Mismas reglas que validarInventarioTipo (tipos de evento)
+function errorItems(items) {
+  if (!Array.isArray(items)) return 'Indica los objetos del inventario.';
+  if (items.length > MAXIMO_OBJETOS) return `No se pueden incluir más de ${MAXIMO_OBJETOS} objetos.`;
+  if (items.some((item) => !Number.isInteger(Number(item?.inventarioId)) || Number(item.inventarioId) <= 0)) return 'Elige cada objeto de la lista.';
+  if (items.some((item) => !Number.isInteger(Number(item.cantidad)) || Number(item.cantidad) <= 0)) return 'Cada cantidad debe ser un número entero mayor que cero.';
+  if (items.some((item) => Number(item.cantidad) > MAXIMO_CANTIDAD)) return `La cantidad no puede superar ${MAXIMO_CANTIDAD}.`;
+  if (new Set(items.map((item) => Number(item.inventarioId))).size !== items.length) return 'Un objeto está repetido.';
+  return null;
+}
+
+const aItems = (items) => items.map((item) => ({ inventarioId: Number(item.inventarioId), cantidad: Number(item.cantidad) }));
+
 // Al registrar un servicio se crea inmediatamente su primera versión vigente.
 export function validarServicio(req, res, next) {
   const datos = datosBase(req);
   const tipoPrecio = String(req.body.tipoPrecio || '').trim();
   const precio = precioEnteroPositivo(req.body.precio);
   const activo = req.body.activo === undefined ? true : req.body.activo;
+  // Puede registrarse sin objetos
+  const items = req.body.items === undefined ? [] : req.body.items;
   const errores = validarBase(datos);
 
   if (typeof activo !== 'boolean') errores.activo = 'El estado activo debe ser verdadero o falso.';
+  const errorObjetos = errorItems(items);
+  if (errorObjetos) errores.items = errorObjetos;
   if (!TIPOS_PRECIO.includes(tipoPrecio)) errores.tipoPrecio = 'El tipo de precio debe ser fijo o por_hora.';
   if (precio === null) errores.precio = MENSAJE_PRECIO;
 
@@ -52,7 +71,7 @@ export function validarServicio(req, res, next) {
     return res.status(400).json({ message: 'Revisa los datos del servicio.', errores });
   }
 
-  req.body = { ...datos, activo, tipoPrecio, precio };
+  req.body = { ...datos, activo, tipoPrecio, precio, items: aItems(items) };
   next();
 }
 
@@ -72,11 +91,15 @@ export function validarActualizacionServicio(req, res, next) {
 
   const datos = datosBase(req);
   const errores = validarBase(datos);
+  // Si no vienen items, los objetos incluidos no se tocan
+  const { items } = req.body;
+  const errorObjetos = items === undefined ? null : errorItems(items);
+  if (errorObjetos) errores.items = errorObjetos;
   if (Object.keys(errores).length) {
     return res.status(400).json({ message: 'Revisa los datos del servicio.', errores });
   }
 
-  req.body = datos;
+  req.body = items === undefined ? datos : { ...datos, items: aItems(items) };
   next();
 }
 
