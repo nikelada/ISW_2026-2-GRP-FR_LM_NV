@@ -1,15 +1,19 @@
 import { prisma } from '../config/prisma.js';
 
+// Sin tildes ni mayúsculas
+const simple = (texto) => texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+// Sin puntos, espacios, guiones, + ni paréntesis
+const compacto = (texto) => simple(texto).replace(/[.\s()+-]/g, '');
+
 // Listado con búsqueda por RUT, nombre, correo o teléfono
-export function listar(busqueda = '') {
-  const where = busqueda
-    ? {
-        OR: ['rut', 'nombre', 'correo', 'telefono'].map((campo) => ({
-          [campo]: { contains: busqueda, mode: 'insensitive' }
-        }))
-      }
-    : undefined;
-  return prisma.cliente.findMany({ where, orderBy: { nombre: 'asc' } });
+export async function listar(busqueda = '') {
+  const clientes = await prisma.cliente.findMany({ orderBy: { nombre: 'asc' } });
+  if (!busqueda) return clientes;
+  const texto = simple(busqueda);
+  const numero = compacto(busqueda);
+  return clientes.filter(({ rut, nombre, correo, telefono }) =>
+    [nombre, correo].some((dato) => simple(dato).includes(texto))
+    || (numero && [rut || '', telefono].some((dato) => compacto(dato).includes(numero))));
 }
 
 export async function obtenerPorId(id) {

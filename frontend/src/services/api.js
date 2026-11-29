@@ -3,6 +3,8 @@ import { getStoredSession } from '../utils/session.js';
 
 const API_URL = import.meta.env.VITE_API_URL || '/api';
 
+const SIN_CONEXION = 'No se pudo conectar con el servidor. Intenta de nuevo en unos segundos.';
+
 async function request(path, { method = 'GET', body } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   const token = getStoredSession()?.token;
@@ -12,8 +14,10 @@ async function request(path, { method = 'GET', body } = {}) {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body)
-  });
-  const data = await response.json().catch(() => ({}));
+  }).catch(() => { throw new Error(SIN_CONEXION); });
+  const data = await response.json().catch(() => null);
+  // El backend siempre responde JSON. Si no hay es porque está apagado
+  if (!response.ok && !data) throw new Error(SIN_CONEXION);
   if (!response.ok) {
     // en data vienen los detalles del backend, por ejemplo los errores por campo
     throw Object.assign(new Error(data.message || 'Ocurrió un error inesperado.'), { status: response.status, data });

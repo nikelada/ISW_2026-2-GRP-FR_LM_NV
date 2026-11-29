@@ -77,8 +77,8 @@ export default function ClientesPage({ user, onNavegar }) {
   const columnas = [
     { campo: 'rut', titulo: 'RUT', className: 'whitespace-nowrap', render: (c) => c.rut || <span className="text-xs text-amber-700">Sin RUT</span> },
     { campo: 'nombre', titulo: 'Nombre', render: (c) => <strong>{c.nombre}</strong> },
-    { campo: 'telefono', titulo: 'Teléfono' },
-    { campo: 'correo', titulo: 'Correo' }
+    { campo: 'telefono', titulo: 'Teléfono', className: 'whitespace-nowrap' },
+    { campo: 'correo', titulo: 'Correo', className: 'wrap-anywhere xl:min-w-60' }
   ];
   if (puedeEditar) {
     columnas.push({
@@ -86,7 +86,7 @@ export default function ClientesPage({ user, onNavegar }) {
       titulo: '',
       className: 'whitespace-nowrap text-right',
       render: (c) => (
-        <span className="inline-flex gap-3.5">
+        <span className="inline-flex flex-wrap justify-end gap-x-3.5">
           <Boton variante="enlace" onClick={() => editar(c)}>Editar</Boton>
           {/* Se pasa el RUT, no el id */}
           <Boton variante="enlace" onClick={() => onNavegar(`solicitudes?nueva=1${c.rut ? `&cliente=${c.rut}` : ''}`)}>Nueva solicitud</Boton>
@@ -99,7 +99,7 @@ export default function ClientesPage({ user, onNavegar }) {
   return (
     <>
       <EncabezadoPagina antetitulo="Gestión" titulo="Clientes" descripcion="Aquí se registran y actualizan los clientes. Desde cada cliente se puede crear una solicitud o ver su historial." />
-      <div className={`grid grid-cols-1 items-start gap-4 ${puedeEditar ? 'lg:grid-cols-[minmax(0,1fr)_380px]' : ''}`}>
+      <div className={`grid grid-cols-1 items-start gap-4 ${puedeEditar ? 'lg:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_380px]' : ''}`}>
         <Panel>
           <div className="flex gap-2.5 border-b border-stone-200 p-3.5">
             <input type="search" placeholder="Buscar por RUT, nombre, correo o teléfono" aria-label="Buscar clientes" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
@@ -107,7 +107,7 @@ export default function ClientesPage({ user, onNavegar }) {
           {error && <Aviso tipo="error" className="m-3.5">{error}</Aviso>}
           {cargando && !clientes.length
             ? <Vacio>Cargando…</Vacio>
-            : <DataTable columnas={columnas} datos={clientes} vacio="No hay clientes que coincidan con la búsqueda." seleccionadoId={editando?.id} />}
+            : (!error || clientes.length > 0) && <DataTable columnas={columnas} datos={clientes} vacio="No hay clientes que coincidan con la búsqueda." seleccionadoId={editando?.id} />}
         </Panel>
 
         {puedeEditar && (

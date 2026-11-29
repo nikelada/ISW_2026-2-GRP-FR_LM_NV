@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import EventosLayout from './components/EventosLayout.jsx';
+import Boton from './components/ui/Boton.jsx';
 import AbonosPage from './pages/AbonosPage.jsx';
 import AuthPage from './pages/AuthPage.jsx';
 import CalendarioPage from './pages/CalendarioPage.jsx';
@@ -44,9 +45,12 @@ function leerHash() {
 
 export default function App() {
   const [checking, setChecking] = useState(true);
+  const [errorConexion, setErrorConexion] = useState('');
   const [user, setUser] = useState(null);
   const [{ vista, params }, setRuta] = useState(leerHash);
   const [pendientes, setPendientes] = useState(0);
+  // Para contar de nuevo al revisar o aplicar un cambio
+  const [revision, setRevision] = useState(0);
   const [cotizacionesPendientes, setCotizacionesPendientes] = useState(0);
   const seccionesPermitidas = SECCIONES.filter((s) => s.roles.includes(user?.role));
   const seccionActual =
@@ -65,7 +69,11 @@ export default function App() {
     }
     getCurrentUser()
       .then((data) => setUser(data.user))
-      .catch(() => clearSession())
+      .catch((e) => {
+        // La sesión solo se borra si ya no sirve, no si el servidor no responde
+        if (e.status === 401) clearSession();
+        else setErrorConexion(e.message);
+      })
       .finally(() => setChecking(false));
   }, []);
 
@@ -82,7 +90,7 @@ export default function App() {
       return;
     }
     cambioService.listar('pendiente').then((cambios) => setPendientes(cambios.length)).catch(() => {});
-  }, [user, vista]);
+  }, [user, vista, revision]);
 
   // Igual que Cambios: Gerencia ve cuántas cotizaciones esperan su revisión y Producción y Comercial
   // cuántas le devolvieron (modificaciones solicitadas por Gerencia o por un cambio de precio)
@@ -109,6 +117,14 @@ export default function App() {
   }
 
   if (checking) return null;
+  if (errorConexion) {
+    return (
+      <main className="grid min-h-screen place-content-center gap-4 px-4 text-center">
+        <p role="alert">{errorConexion}</p>
+        <Boton variante="secundario" className="justify-self-center" onClick={() => location.reload()}>Reintentar</Boton>
+      </main>
+    );
+  }
   if (!user) return <AuthPage onAuthenticated={setUser} />;
 
   if (!seccionActual) return <p>Este usuario no tiene pestañas disponibles.</p>;
@@ -132,6 +148,7 @@ export default function App() {
         user={user}
         params={params}
         onNavegar={navegar}
+        onActualizado={() => setRevision((actual) => actual + 1)}
       />
     </EventosLayout>
   );
