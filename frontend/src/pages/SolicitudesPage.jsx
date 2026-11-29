@@ -479,7 +479,7 @@ function DetalleSolicitud({
               disabled={!listaParaCotizar}
               onClick={onIrACotizaciones}
             >
-              <span>{listaParaCotizar ? 'Ir a cotizaciones' : 'Registra la solicitud para habilitar su cotización'}</span><span aria-hidden="true">→</span>
+              <span>{listaParaCotizar ? 'Ir a cotizaciones' : s.faltantes.length ? 'Completa la solicitud para cotizarla' : 'Habilita la fecha para cotizarla'}</span><span aria-hidden="true">→</span>
             </Boton>
           </>
         )}
