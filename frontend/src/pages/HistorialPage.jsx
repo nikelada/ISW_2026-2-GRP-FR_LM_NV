@@ -117,7 +117,7 @@ export default function HistorialPage({ user, params }) {
   return (
     <>
       <EncabezadoPagina antetitulo="Clientes" titulo="Historial de clientes" descripcion="Aquí se consulta todo lo de un cliente: sus solicitudes, eventos, su estado y los cambios que pidió. Para editar algo se va a Solicitudes o a Cambios." />
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_400px]">
         <Panel>
           <div className="flex gap-2.5 border-b border-stone-200 p-3.5">
             <input type="search" placeholder="Buscar cliente por RUT, nombre, correo o teléfono" aria-label="Buscar cliente" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
