@@ -304,7 +304,7 @@ function DetalleCalculo({ detalles, total, accion, onQuitar, deshabilitado = fal
             </p>
             {d.incluye?.some((objeto) => objeto.cantidad > 0) && (
               <small className="mt-1 block text-stone-500">
-                Incluye sin costo: {d.incluye.filter((objeto) => objeto.cantidad > 0).map((objeto) => `${objeto.nombre} × ${objeto.cantidad}`).join(', ')}
+                Incluye sin costo: {d.incluye.filter((objeto) => objeto.cantidad > 0).map((objeto) => `${objeto.nombre} × ${objeto.cantidad}${objeto.eliminado ? ' (eliminado del inventario)' : ''}`).join(', ')}
               </small>
             )}
             {onCambiarExtra ? (
@@ -333,7 +333,7 @@ function DetalleCalculo({ detalles, total, accion, onQuitar, deshabilitado = fal
               })
             ) : (
               (d.extras ?? []).map((extra) => (
-                <p key={extra.inventarioId} className="mt-1.5 flex justify-between gap-3">
+                <p key={extra.objetoVersionId ?? extra.inventarioId} className="mt-1.5 flex justify-between gap-3">
                   <span className="text-stone-600">
                     {extra.nombre} extra × {extra.cantidad}{' '}
                     <small className="text-stone-500">· {textoPrecioUnidad(extra)}{extra.horas !== undefined ? ` · ${extra.horas} h` : ''}</small>
@@ -603,7 +603,7 @@ function CotizarSolicitud({ solicitud: s, catalogo, errorCatalogo, onEnviada }) 
   // Objetos con precio extra de cada servicio del catálogo
   const opcionesExtra = useMemo(() => new Map(catalogo.map((servicio) => [
     servicio.id,
-    (servicio.incluye ?? []).filter((objeto) => objeto.precioExtra)
+    (servicio.incluye ?? []).filter((objeto) => objeto.precioExtra && !objeto.eliminado)
   ])), [catalogo]);
   // Lo que se manda al calcular: solo los campos con más de 0 y de servicios que están en el cálculo.
   // Se pasa como texto para que el cálculo se repita solo cuando cambia de verdad

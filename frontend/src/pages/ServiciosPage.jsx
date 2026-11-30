@@ -32,6 +32,8 @@ const CAMBIO_PRECIO_VACIO = { precio: '', tipoPrecio: 'fijo', preciosExtra: {} }
 const FILA_VACIA = { inventarioId: '', cantidad: '', precioExtra: '', tipoPrecioExtra: 'fijo' };
 // Los reutilizables se devuelven después del evento; los demás se gastan en cada evento
 const usoObjeto = (objeto) => (objeto.reutilizable ? 'Reutilizable' : 'Se consume');
+// Los objetos eliminados del inventario siguen en la versión (con su nombre), pero no se editan
+const vigentes = (objetos) => objetos.filter((objeto) => !objeto.eliminado);
 // "Extra: $5.000 por hora": precio de cada unidad extra que se puede agregar al cotizar
 const textoPrecioExtra = (precioExtra) => (precioExtra
   ? `Extra: ${formatoPrecio.format(precioExtra.precio)} ${precioExtra.tipoPrecio === 'por_hora' ? 'por hora' : 'fijo'}`
@@ -187,7 +189,7 @@ export default function ServiciosPage({ user }) {
       tipoServicioId: String(seleccionado.tipoServicioId),
       nombre: seleccionado.nombre,
       descripcion: seleccionado.descripcion || '',
-      items: seleccionado.incluye.map(({ inventarioId, cantidad }) => ({ ...FILA_VACIA, inventarioId: String(inventarioId), cantidad: String(cantidad) }))
+      items: vigentes(seleccionado.incluye).map(({ inventarioId, cantidad }) => ({ ...FILA_VACIA, inventarioId: String(inventarioId), cantidad: String(cantidad) }))
     });
     setErroresServicio({});
     setAvisoServicio(null);
@@ -200,7 +202,7 @@ export default function ServiciosPage({ user }) {
     setFormCambioPrecio({
       precio: String(seleccionado.versionActiva.precio),
       tipoPrecio: seleccionado.versionActiva.tipoPrecio,
-      preciosExtra: Object.fromEntries(seleccionado.incluye.map(({ inventarioId, precioExtra }) => [
+      preciosExtra: Object.fromEntries(vigentes(seleccionado.incluye).map(({ inventarioId, precioExtra }) => [
         inventarioId,
         { precio: precioExtra ? String(precioExtra.precio) : '', tipoPrecio: precioExtra?.tipoPrecio || 'fijo' }
       ]))
@@ -222,7 +224,7 @@ export default function ServiciosPage({ user }) {
     setGuardandoCambioPrecio(true);
     setAvisoServicio(null);
     // Solo se envían los precios extra que se llenaron y que cambian respecto de los vigentes
-    const preciosExtra = seleccionado.incluye
+    const preciosExtra = vigentes(seleccionado.incluye)
       .map(({ inventarioId, precioExtra: actual }) => ({ inventarioId, actual, ...formCambioPrecio.preciosExtra[inventarioId] }))
       .filter(({ precio, tipoPrecio, actual }) => precio !== '' && (!actual || Number(precio) !== actual.precio || tipoPrecio !== actual.tipoPrecio))
       .map(({ inventarioId, precio, tipoPrecio }) => ({ inventarioId, precio, tipoPrecio }));
@@ -477,7 +479,7 @@ export default function ServiciosPage({ user }) {
               />
             ) : cambiandoPrecio ? (
               <FormularioCambioPrecio
-                objetos={seleccionado.incluye}
+                objetos={vigentes(seleccionado.incluye)}
                 form={formCambioPrecio}
                 setForm={setFormCambioPrecio}
                 errores={erroresCambioPrecio}
@@ -678,11 +680,11 @@ function DetalleServicio({ servicio, puedeEditar, onEditar, onEditarPrecio, onCa
         {servicio.incluye.length ? (
           <ul className="grid gap-1 text-sm">
             {servicio.incluye.map((objeto) => (
-              <li key={objeto.inventarioId} className="grid">
+              <li key={objeto.inventarioId ?? `eliminado-${objeto.nombre}`} className="grid">
                 <div className="flex justify-between gap-3">
                   <span>
                     {objeto.nombre}
-                    <span className="ml-1.5 text-xs text-stone-500">· {usoObjeto(objeto)}</span>
+                    <span className={`ml-1.5 text-xs ${objeto.eliminado ? 'text-amber-700' : 'text-stone-500'}`}>· {objeto.eliminado ? 'Eliminado del inventario' : usoObjeto(objeto)}</span>
                   </span>
                   <span className="shrink-0 text-stone-500">{objeto.cantidad ? `× ${objeto.cantidad}` : 'Solo como extra'}</span>
                 </div>
