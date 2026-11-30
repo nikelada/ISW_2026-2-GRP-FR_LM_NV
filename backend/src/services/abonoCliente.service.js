@@ -92,16 +92,23 @@ async function confirmarSiCorresponde(transaction, cotizacion, pagado) {
 }
 
 // Que la fecha del evento no haya llegado y que no choque con otro evento confirmado (RF-03)
-// FIXME: si choca, el 409 trae en conflictos la solicitud completa del otro evento (con su cliente);
-// desde abonos bastaría con su fecha y horario
+// Si choca, el 409 del calendario trae la solicitud completa de cada evento con que choca (con su cliente);
+// desde abonos se deja solo su código, fecha y horario
 async function asegurarFechaDisponible({ solicitudId, solicitud }, mensajeFechaPasada) {
   if (solicitud.fecha <= fechaActual()) throw conflicto(mensajeFechaPasada);
-  await asegurarFechaLibre({
-    id: solicitudId,
-    fecha: textoFecha(solicitud.fecha),
-    horaInicio: textoHora(solicitud.horaInicio),
-    horaFin: textoHora(solicitud.horaFin)
-  });
+  try {
+    await asegurarFechaLibre({
+      id: solicitudId,
+      fecha: textoFecha(solicitud.fecha),
+      horaInicio: textoHora(solicitud.horaInicio),
+      horaFin: textoHora(solicitud.horaFin)
+    });
+  } catch (error) {
+    if (error.detalles?.conflictos) {
+      error.detalles.conflictos = error.detalles.conflictos.map(({ codigo, fecha, horaInicio, horaFin }) => ({ codigo, fecha, horaInicio, horaFin }));
+    }
+    throw error;
+  }
 }
 
 // RF-08: calcula el comprobante de un abono y se lo envía al cliente por correo (avisoCliente.service.js lo
