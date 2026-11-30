@@ -26,10 +26,16 @@ const SERVICIO_VACIO = {
   // Objetos del inventario incluidos, como filas del formulario (texto)
   items: []
 };
-const CAMBIO_PRECIO_VACIO = { precio: '', tipoPrecio: 'fijo' };
-const FILA_VACIA = { inventarioId: '', cantidad: '' };
+// preciosExtra: { [inventarioId]: { precio, tipoPrecio } } de los objetos que incluye el servicio
+const CAMBIO_PRECIO_VACIO = { precio: '', tipoPrecio: 'fijo', preciosExtra: {} };
+// El precio extra solo se llena al registrar el servicio; después se cambia con Editar precio
+const FILA_VACIA = { inventarioId: '', cantidad: '', precioExtra: '', tipoPrecioExtra: 'fijo' };
 // Los reutilizables se devuelven después del evento; los demás se gastan en cada evento
 const usoObjeto = (objeto) => (objeto.reutilizable ? 'Reutilizable' : 'Se consume');
+// "Extra: $5.000 por hora": precio de cada unidad extra que se puede agregar al cotizar
+const textoPrecioExtra = (precioExtra) => (precioExtra
+  ? `Extra: ${formatoPrecio.format(precioExtra.precio)} ${precioExtra.tipoPrecio === 'por_hora' ? 'por hora' : 'fijo'}`
+  : 'Sin precio extra');
 
 const formatoPrecio = new Intl.NumberFormat('es-CL', {
   style: 'currency',
@@ -181,7 +187,7 @@ export default function ServiciosPage({ user }) {
       tipoServicioId: String(seleccionado.tipoServicioId),
       nombre: seleccionado.nombre,
       descripcion: seleccionado.descripcion || '',
-      items: seleccionado.incluye.map(({ inventarioId, cantidad }) => ({ inventarioId: String(inventarioId), cantidad: String(cantidad) }))
+      items: seleccionado.incluye.map(({ inventarioId, cantidad }) => ({ ...FILA_VACIA, inventarioId: String(inventarioId), cantidad: String(cantidad) }))
     });
     setErroresServicio({});
     setAvisoServicio(null);
@@ -193,7 +199,11 @@ export default function ServiciosPage({ user }) {
   function editarPrecio() {
     setFormCambioPrecio({
       precio: String(seleccionado.versionActiva.precio),
-      tipoPrecio: seleccionado.versionActiva.tipoPrecio
+      tipoPrecio: seleccionado.versionActiva.tipoPrecio,
+      preciosExtra: Object.fromEntries(seleccionado.incluye.map(({ inventarioId, precioExtra }) => [
+        inventarioId,
+        { precio: precioExtra ? String(precioExtra.precio) : '', tipoPrecio: precioExtra?.tipoPrecio || 'fijo' }
+      ]))
     });
     setErroresCambioPrecio({});
     setAvisoServicio(null);
@@ -211,8 +221,17 @@ export default function ServiciosPage({ user }) {
     event.preventDefault();
     setGuardandoCambioPrecio(true);
     setAvisoServicio(null);
+    // Solo se envían los precios extra que se llenaron y que cambian respecto de los vigentes
+    const preciosExtra = seleccionado.incluye
+      .map(({ inventarioId, precioExtra: actual }) => ({ inventarioId, actual, ...formCambioPrecio.preciosExtra[inventarioId] }))
+      .filter(({ precio, tipoPrecio, actual }) => precio !== '' && (!actual || Number(precio) !== actual.precio || tipoPrecio !== actual.tipoPrecio))
+      .map(({ inventarioId, precio, tipoPrecio }) => ({ inventarioId, precio, tipoPrecio }));
     try {
-      await servicioService.solicitarCambio(seleccionado.id, formCambioPrecio);
+      await servicioService.solicitarCambio(seleccionado.id, {
+        precio: formCambioPrecio.precio,
+        tipoPrecio: formCambioPrecio.tipoPrecio,
+        ...(preciosExtra.length ? { preciosExtra } : {})
+      });
       setCambiandoPrecio(false);
       setErroresCambioPrecio({});
       setAvisoServicio({
@@ -231,8 +250,15 @@ export default function ServiciosPage({ user }) {
     event.preventDefault();
     setGuardandoServicio(true);
     setAvisoServicio(null);
-    // Las filas de objetos que quedaron en blanco no se envían
-    const items = formServicio.items.filter((fila) => fila.inventarioId || fila.cantidad);
+    // Las filas de objetos que quedaron en blanco no se envían. Al registrar, cada objeto puede llevar su
+    // precio extra; al editar no, porque los precios cambian con Editar precio (aprobación de Gerencia)
+    const items = formServicio.items
+      .filter((fila) => fila.inventarioId || fila.cantidad)
+      .map(({ inventarioId, cantidad, precioExtra, tipoPrecioExtra }) => ({
+        inventarioId,
+        cantidad,
+        ...(!editandoServicio && precioExtra !== '' ? { precioExtra: { precio: precioExtra, tipoPrecio: tipoPrecioExtra } } : {})
+      }));
     try {
       const guardado = editandoServicio
         ? await servicioService.actualizar(seleccionado.id, {
@@ -439,6 +465,7 @@ export default function ServiciosPage({ user }) {
               <FormularioServicio
                 tipos={tipos}
                 inventario={inventario}
+                preciosExtra={editandoServicio ? new Map(seleccionado.incluye.map((o) => [String(o.inventarioId), o.precioExtra])) : null}
                 form={formServicio}
                 setForm={setFormServicio}
                 errores={erroresServicio}
@@ -450,6 +477,7 @@ export default function ServiciosPage({ user }) {
               />
             ) : cambiandoPrecio ? (
               <FormularioCambioPrecio
+                objetos={seleccionado.incluye}
                 form={formCambioPrecio}
                 setForm={setFormCambioPrecio}
                 errores={erroresCambioPrecio}
@@ -475,7 +503,7 @@ export default function ServiciosPage({ user }) {
   );
 }
 
-function FormularioServicio({ tipos, inventario, form, setForm, errores, aviso, guardando, onGuardar, onCancelar, editando }) {
+function FormularioServicio({ tipos, inventario, preciosExtra, form, setForm, errores, aviso, guardando, onGuardar, onCancelar, editando }) {
   const campo = (nombre) => ({
     name: nombre,
     value: form[nombre],
@@ -523,6 +551,7 @@ function FormularioServicio({ tipos, inventario, form, setForm, errores, aviso, 
           filas={form.items}
           cambiarFilas={(cambio) => setForm((actual) => ({ ...actual, items: cambio(actual.items) }))}
           inventario={inventario}
+          preciosExtra={preciosExtra}
           error={errores.items}
         />
         <p className="text-xs text-stone-500">Todos los campos son obligatorios, salvo los objetos del inventario.</p>
@@ -537,7 +566,12 @@ function FormularioServicio({ tipos, inventario, form, setForm, errores, aviso, 
   );
 }
 
-function FormularioCambioPrecio({ form, setForm, errores, aviso, guardando, onGuardar, onCancelar }) {
+function FormularioCambioPrecio({ objetos, form, setForm, errores, aviso, guardando, onGuardar, onCancelar }) {
+  const cambiarExtra = (inventarioId, datos) => setForm({
+    ...form,
+    preciosExtra: { ...form.preciosExtra, [inventarioId]: { ...form.preciosExtra[inventarioId], ...datos } }
+  });
+
   return (
     <>
       <Antetitulo className="mb-2">Cambio sujeto a aprobación</Antetitulo>
@@ -560,6 +594,28 @@ function FormularioCambioPrecio({ form, setForm, errores, aviso, guardando, onGu
             <option value="por_hora">Por hora</option>
           </select>
         </Campo>
+        {objetos.length > 0 && (
+          <fieldset className="grid gap-2.5">
+            <legend className="mb-1 text-xs font-semibold text-stone-600">Precios extra</legend>
+            <p className="text-xs text-stone-500">Precio de cada unidad extra que se puede agregar al cotizar. Un objeto sin precio extra no se ofrece como extra.</p>
+            {objetos.map((objeto) => {
+              const valor = form.preciosExtra[objeto.inventarioId];
+              return (
+                <div key={objeto.inventarioId} className="grid gap-1">
+                  <span className="text-sm">{objeto.nombre}</span>
+                  <div className="flex items-center gap-2">
+                    <InputPrecio aria-label={`Precio extra de ${objeto.nombre}`} value={valor.precio} onChange={(precio) => cambiarExtra(objeto.inventarioId, { precio })} />
+                    <select aria-label={`Cobro del extra de ${objeto.nombre}`} className="w-28 shrink-0" value={valor.tipoPrecio} onChange={(event) => cambiarExtra(objeto.inventarioId, { tipoPrecio: event.target.value })}>
+                      <option value="fijo">Fijo</option>
+                      <option value="por_hora">Por hora</option>
+                    </select>
+                  </div>
+                </div>
+              );
+            })}
+            {errores.preciosExtra && <span className="text-xs font-medium text-red-700" data-campo-error>{errores.preciosExtra}</span>}
+          </fieldset>
+        )}
         <p className="text-xs text-stone-500">El cambio se aplicará solamente si Gerencia lo aprueba.</p>
         <div className="flex gap-2.5">
           <Boton type="submit" className="flex-1" disabled={guardando}>
@@ -572,9 +628,10 @@ function FormularioCambioPrecio({ form, setForm, errores, aviso, guardando, onGu
   );
 }
 
-function InputPrecio({ value, onChange }) {
+function InputPrecio({ value, onChange, ...props }) {
   return (
     <input
+      {...props}
       type="number"
       min="1"
       max="10000000"
@@ -621,12 +678,15 @@ function DetalleServicio({ servicio, puedeEditar, onEditar, onEditarPrecio, onCa
         {servicio.incluye.length ? (
           <ul className="grid gap-1 text-sm">
             {servicio.incluye.map((objeto) => (
-              <li key={objeto.inventarioId} className="flex justify-between gap-3">
-                <span>
-                  {objeto.nombre}
-                  <span className="ml-1.5 text-xs text-stone-500">· {usoObjeto(objeto)}</span>
-                </span>
-                <span className="shrink-0 text-stone-500">× {objeto.cantidad}</span>
+              <li key={objeto.inventarioId} className="grid">
+                <div className="flex justify-between gap-3">
+                  <span>
+                    {objeto.nombre}
+                    <span className="ml-1.5 text-xs text-stone-500">· {usoObjeto(objeto)}</span>
+                  </span>
+                  <span className="shrink-0 text-stone-500">{objeto.cantidad ? `× ${objeto.cantidad}` : 'Solo como extra'}</span>
+                </div>
+                {objeto.precioExtra && <span className="text-xs text-stone-500">{textoPrecioExtra(objeto.precioExtra)}</span>}
               </li>
             ))}
           </ul>
@@ -656,7 +716,9 @@ function DetalleServicio({ servicio, puedeEditar, onEditar, onEditarPrecio, onCa
 
 // Objetos del inventario que incluye el servicio, igual que en Tipos de evento.
 // Se guardan junto con el resto del formulario
-function ObjetosIncluidos({ filas, cambiarFilas, inventario, error }) {
+// Con preciosExtra (al editar) se muestra el precio extra vigente de cada objeto; sin él (al registrar),
+// cada objeto tiene campos para su precio extra
+function ObjetosIncluidos({ filas, cambiarFilas, inventario, preciosExtra, error }) {
   const categorias = [...new Set(inventario.map((objeto) => objeto.categoria))];
   const elegidos = new Set(filas.map((fila) => fila.inventarioId));
   const cambiar = (indice, datos) => cambiarFilas((actuales) => actuales.map((fila, i) => (i === indice ? { ...fila, ...datos } : fila)));
@@ -664,6 +726,7 @@ function ObjetosIncluidos({ filas, cambiarFilas, inventario, error }) {
   return (
     <fieldset className="grid gap-2">
       <legend className="mb-1 text-xs font-semibold text-stone-600">Incluye del inventario</legend>
+      <p className="text-xs text-stone-500">Con cantidad 0 el objeto no viene incluido, pero se puede agregar como extra al cotizar.</p>
       {filas.length ? (
         <ul className="grid gap-2" aria-label="Objetos incluidos">
           {filas.map((fila, indice) => {
@@ -681,9 +744,25 @@ function ObjetosIncluidos({ filas, cambiarFilas, inventario, error }) {
                       </optgroup>
                     ))}
                   </select>
-                  <input type="number" aria-label="Cantidad" className="w-20 shrink-0" min="1" max={objeto?.stock} step="1" placeholder="Cant." value={fila.cantidad} onChange={(e) => cambiar(indice, { cantidad: e.target.value })} />
+                  <input type="number" aria-label="Cantidad" className="w-20 shrink-0" min="0" max={objeto?.stock} step="1" placeholder="Cant." value={fila.cantidad} onChange={(e) => cambiar(indice, { cantidad: e.target.value })} />
                   <Boton variante="enlace" className="shrink-0" onClick={() => cambiarFilas((actuales) => actuales.filter((_, i) => i !== indice))}>Quitar</Boton>
                 </div>
+                {preciosExtra ? (
+                  objeto && (
+                    <span className="text-xs text-stone-500">
+                      {preciosExtra.get(fila.inventarioId) ? textoPrecioExtra(preciosExtra.get(fila.inventarioId)) : 'Sin precio extra: se pide con Editar precio'}
+                    </span>
+                  )
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <span className="shrink-0 text-xs text-stone-600">Precio extra</span>
+                    <InputPrecio aria-label="Precio extra (opcional)" placeholder="Opcional" value={fila.precioExtra} onChange={(precioExtra) => cambiar(indice, { precioExtra })} />
+                    <select aria-label="Cobro del extra" className="w-28 shrink-0" value={fila.tipoPrecioExtra} onChange={(e) => cambiar(indice, { tipoPrecioExtra: e.target.value })}>
+                      <option value="fijo">Fijo</option>
+                      <option value="por_hora">Por hora</option>
+                    </select>
+                  </div>
+                )}
                 {objeto && <span className="text-xs text-stone-500">En stock: {objeto.stock} · {usoObjeto(objeto)}</span>}
               </li>
             );

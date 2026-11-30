@@ -23,6 +23,8 @@ const LABEL_TIPO_PRECIO = {
 };
 
 const labelTipoPrecio = (tipoPrecio) => LABEL_TIPO_PRECIO[tipoPrecio] || tipoPrecio || '—';
+// "$5.000 por hora"
+const textoPrecio = (valor) => (valor ? `${formatoPrecio.format(valor.precio)} ${valor.tipoPrecio === 'por_hora' ? 'por hora' : 'fijo'}` : 'Sin precio extra');
 const formatearVigencia = (fecha) => (fecha
   ? formatearFecha(fecha.slice(0, 10), {
     day: 'numeric',
@@ -62,6 +64,11 @@ const columnas = [
     campo: 'cobroNuevo',
     titulo: 'Cobro nuevo',
     render: (cambio) => labelTipoPrecio(cambio.tipoPrecioNuevo)
+  },
+  {
+    campo: 'preciosExtra',
+    titulo: 'Precios extra',
+    render: (cambio) => (cambio.preciosExtra.length ? `${cambio.preciosExtra.length} ${cambio.preciosExtra.length === 1 ? 'cambio' : 'cambios'}` : '—')
   }
 ];
 
@@ -172,6 +179,22 @@ function DetalleCambio({ cambio, procesando, onAprobar, onRechazar }) {
         ['Precio nuevo', formatoPrecio.format(cambio.precioNuevo)],
         ['Cobro nuevo', labelTipoPrecio(cambio.tipoPrecioNuevo)]
       ]} />
+      {cambio.preciosExtra.length > 0 && (
+        <section className="mb-4" aria-label="Precios extra">
+          <Antetitulo className="mb-1.5">Precios extra</Antetitulo>
+          <ul className="grid gap-1.5 text-sm">
+            {cambio.preciosExtra.map((extra) => {
+              const actual = cambio.servicio.incluye?.find((objeto) => objeto.inventarioId === extra.inventarioId)?.precioExtra;
+              return (
+                <li key={extra.inventarioId} className="grid">
+                  <span className="font-medium">{extra.nombre}</span>
+                  <span className="text-stone-600">{textoPrecio(actual)} → {textoPrecio(extra)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       <div className="flex gap-2.5">
         <Boton className="flex-1" disabled={Boolean(procesando)} onClick={onAprobar}>
           <span className="block w-full text-center">{procesando === 'aprobar' ? 'Aprobando…' : 'Aprobar'}</span>
