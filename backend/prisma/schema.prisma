@@ -372,6 +372,8 @@ model Cotizacion {
   horasEvento Int?
   // día en que el cliente la aceptó (RF-10), solo fecha; los abonos no pueden tener una fecha anterior
   aceptadaEn  DateTime?           @db.Date
+  // última vez que se envió al cliente por correo (RF-10); se puede reenviar
+  enviadaEn   DateTime?           @db.Timestamp(6)
   // lo que pidió Gerencia la última vez que solicitó modificaciones (RF-10); se conserva al reenviarla
   motivosModificacion    MotivoModificacion[]
   comentarioModificacion String?              @db.VarChar(1000)
