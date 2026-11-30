@@ -131,6 +131,11 @@ function DetalleAbonos({ cotizacion: c, onRegistrado }) {
   const [enviandoId, setEnviandoId] = useState(null);
   const [avisoComprobante, setAvisoComprobante] = useState(null);
   const pagada = c.saldoPendiente <= 0;
+  // Atajo para el siguiente 50%: lo que falta para el primer 50% o, si ya se pagó, para el 50% restante.
+  // Solo llena el monto; igual hay que registrarlo
+  const mitad = Math.ceil(c.abonoMinimo);
+  const enPrimerMitad = c.abonoActual < mitad;
+  const atajo = enPrimerMitad ? mitad - c.abonoActual : c.saldoPendiente;
 
   async function registrar(event) {
     event.preventDefault();
@@ -231,6 +236,11 @@ function DetalleAbonos({ cotizacion: c, onRegistrado }) {
             onChange={(e) => setMonto(e.target.value)}
           />
         </Campo>
+        {!pagada && atajo > 0 && (
+          <Boton variante="secundario" className="justify-self-start px-3 py-1.5 text-xs" disabled={registrando} onClick={() => setMonto(String(atajo))}>
+            Ingresar 50% ({formatoPrecio.format(atajo)})
+          </Boton>
+        )}
         <Campo etiqueta="Fecha del pago" error={errores.fecha}>
           <input
             type="date"
