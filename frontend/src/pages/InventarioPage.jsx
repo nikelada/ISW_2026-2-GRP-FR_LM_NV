@@ -8,6 +8,7 @@ import Vacio from '../components/ui/Vacio.jsx';
 import { useFetch } from '../hooks/useFetch.js';
 import * as inventarioService from '../services/inventarioService.js';
 import * as operacionesService from '../services/operacionesService.js';
+import { etiquetaValor } from '../utils/etiquetas.js';
 
 const OBJETO_VACIO = {
   nombre: '',
@@ -23,8 +24,6 @@ const ESTADOS_VEHICULO = ['disponible', 'fuera_servicio'];
 const moneda = (precio) => precio === null || precio === undefined
   ? 'Sin tarifa'
   : Number(precio).toLocaleString('es-CL', { style: 'currency', currency: 'CLP' });
-const etiqueta = (texto = '') => texto.replaceAll('_', ' ');
-
 export default function InventarioPage({ user }) {
   const puedeEditar = ['manager', 'admin'].includes(user?.role);
   const esAdmin = user?.role === 'admin';
@@ -312,10 +311,10 @@ export default function InventarioPage({ user }) {
   }
 
   function estadoVehiculo(vehiculo) {
-    if (vehiculo.estado !== 'disponible') return `fuera de servicio (${etiqueta(vehiculo.estado)})`;
-    if (vehiculo.disponibilidadConsulta?.disponible === true) return 'disponible';
-    if (vehiculo.disponibilidadConsulta) return 'no disponible';
-    return 'consulta pendiente';
+    if (vehiculo.estado !== 'disponible') return etiquetaValor(vehiculo.estado);
+    if (vehiculo.disponibilidadConsulta?.disponible === true) return etiquetaValor('disponible');
+    if (vehiculo.disponibilidadConsulta) return 'No disponible';
+    return 'Consulta pendiente';
   }
 
   return (
@@ -614,7 +613,7 @@ export default function InventarioPage({ user }) {
                 <Campo etiqueta="Tarifa de arriendo (CLP)"><input type="number" min="0" step="0.01" required value={vehiculoForm.precio} onChange={(event) => setVehiculoForm({ ...vehiculoForm, precio: event.target.value })} /></Campo>
                 <Campo etiqueta="Estado">
                   <select value={vehiculoForm.estado} onChange={(event) => setVehiculoForm({ ...vehiculoForm, estado: event.target.value })}>
-                    {ESTADOS_VEHICULO.map((estado) => <option key={estado} value={estado}>{etiqueta(estado)}</option>)}
+                    {ESTADOS_VEHICULO.map((estado) => <option key={estado} value={estado}>{etiquetaValor(estado)}</option>)}
                   </select>
                 </Campo>
                 <p className="text-xs text-stone-500">El estado “Reservado” se determina por las fechas de las reservas confirmadas.</p>
