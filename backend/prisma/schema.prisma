@@ -1,0 +1,612 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        Int      @id @default(autoincrement())
+  name      String   @db.VarChar(150)
+  email     String   @unique @db.VarChar(255)
+  password  String   @db.VarChar(255)
+  role      String   @default("usuario") @db.VarChar(30)
+  cierresAprobados CierreEvento[]
+  createdAt DateTime @default(now()) @db.Timestamp(6)
+  updatedAt DateTime @updatedAt @db.Timestamp(6)
+
+  @@map("users")
+}
+
+// RUT, nombre, teléfono y correo son obligatorios
+model Cliente {
+  id          Int         @id @default(autoincrement())
+  // opcional en la BD solo por los clientes que existían antes; al registrar o editar se pide
+  rut         String?     @unique @db.VarChar(12)
+  nombre      String      @db.VarChar(150)
+  telefono    String      @db.VarChar(30)
+  correo      String      @db.VarChar(255)
+  solicitudes Solicitud[]
+  createdAt   DateTime    @default(now()) @db.Timestamp(6)
+  updatedAt   DateTime    @updatedAt @db.Timestamp(6)
+
+  @@map("clientes")
+}
+
+enum EstadoSolicitud {
+  pendiente
+  // ya tiene todos los datos obligatorios
+  registrada
+  // lo pone quien confirma el evento; con esto se ven los choques de horario
+  confirmado
+}
+
+enum TipoPrecio {
+  fijo     @map("Precio fijo")
+  por_hora @map("Por hora")
+}
+
+enum EstadoCambioServicio {
+  pendiente
+  aprobado
+  rechazado
+}
+
+enum EstadoVersionServicio {
+  activo
+  inactivo
+}
+
+// Solicitud de evento. Si le falta algún dato queda pendiente
+model Solicitud {
+  id                     Int                 @id @default(autoincrement())
+  // se muestra en vez del id (SOL-2026-0001)
+  codigo                 String              @unique @db.VarChar(20)
+  clienteId              Int
+  cliente                Cliente             @relation(fields: [clienteId], references: [id], onDelete: Restrict)
+  // se elige de la lista de tipos de evento
+  tipoEvento             String?             @db.VarChar(100)
+  tipo                   TipoEvento?         @relation(fields: [tipoEvento], references: [nombre], onDelete: Restrict, onUpdate: Cascade)
+  fecha                  DateTime?           @db.Date
+  horaInicio             DateTime?           @db.Time(0)
+  horaFin                DateTime?           @db.Time(0)
+  cantidadPersonas       Int?
+  lugar                  String?             @db.VarChar(255)
+  // si el lugar es uno de los espacios de Operaciones
+  espacioId              Int?
+  espacio                RecursoOperativo?   @relation(fields: [espacioId], references: [id], onDelete: SetNull)
+  requerimientosTecnicos String?             @db.Text
+  // servicios adicionales (del catálogo)
+  servicios              SolicitudServicio[]
+  // copia de lo que incluía su tipo de evento
+  incluye                SolicitudInventario[]
+  reservasInventario    ReservaInventario[]
+  reservasRecursos       ReservaRecurso[]
+  personalAsignado       PersonalEvento[]
+  tareas                 TareaEvento[]
+  pagos                  PagoEvento[]
+  cierre                 CierreEvento?
+  estado                 EstadoSolicitud     @default(pendiente)
+  // true si la fecha y hora se revisaron y no chocan con nada
+  fechaHabilitada        Boolean             @default(false)
+  // true si ya se le avisó al cliente que quedó registrada
+  registroAvisado        Boolean             @default(false)
+  cambios                SolicitudCambio[]
+  historial              HistorialEvento[]
+  cotizaciones           Cotizacion[]
+  createdAt              DateTime            @default(now()) @db.Timestamp(6)
+  updatedAt              DateTime            @updatedAt @db.Timestamp(6)
+
+  @@index([clienteId])
+  @@index([fecha])
+  @@map("solicitudes")
+}
+
+// Tipos de evento para elegir en la solicitud
+model TipoEvento {
+  id          Int                    @id @default(autoincrement())
+  nombre      String                 @unique @db.VarChar(100)
+  solicitudes Solicitud[]
+  // objetos del inventario que incluye este tipo de evento
+  inventario  TipoEventoInventario[]
+  createdAt   DateTime               @default(now()) @db.Timestamp(6)
+
+  @@map("tipos_evento")
+}
+
+model TipoEventoInventario {
+  tipoEventoId Int
+  inventarioId Int
+  cantidad     Int
+  tipoEvento   TipoEvento @relation(fields: [tipoEventoId], references: [id], onDelete: Cascade)
+  inventario   Inventario @relation(fields: [inventarioId], references: [id], onDelete: Cascade)
+
+  @@id([tipoEventoId, inventarioId])
+  @@index([inventarioId])
+  @@map("tipos_evento_inventario")
+}
+
+// Copia de lo que incluía el tipo al elegirlo
+model SolicitudInventario {
+  id          Int       @id @default(autoincrement())
+  solicitudId Int
+  nombre      String    @db.VarChar(150)
+  cantidad    Int
+  solicitud   Solicitud @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+
+  @@index([solicitudId])
+  @@map("solicitudes_inventario")
+}
+
+model Inventario {
+  id                 Int                 @id @default(autoincrement())
+  nombre             String              @db.VarChar(150)
+  categoria          String              @default("Sin clasificar") @db.VarChar(100)
+  precio             Decimal             @db.Decimal(10, 2)
+  stock              Int
+  reutilizable       Boolean             @default(false)
+  stockFueraServicio Int                 @default(0)
+  reservas           ReservaInventario[]
+  tiposEvento        TipoEventoInventario[]
+  versionesServicio  ObjetoVersion[]
+  cambiosPrecioExtra CambioPrecioExtra[]
+  createdAt          DateTime            @default(now()) @db.Timestamp(6)
+  updatedAt          DateTime            @updatedAt @db.Timestamp(6)
+
+  @@map("inventario")
+}
+
+enum EstadoCambio {
+  pendiente
+  aprobado
+  rechazado
+}
+
+// Cambio que pide el cliente sobre un evento ya confirmado
+model SolicitudCambio {
+  id                   Int               @id @default(autoincrement())
+  // se muestra en vez del id (CAM-2026-0001)
+  codigo               String            @unique @db.VarChar(20)
+  solicitudId          Int
+  solicitud            Solicitud         @relation(fields: [solicitudId], references: [id], onDelete: Restrict)
+  // ej: { "horaFin": "23:59", "lugar": "Salón Sur" }
+  cambios              Json
+  motivo               String            @db.Text
+  estado               EstadoCambio      @default(pendiente)
+  registradoPor        String            @db.VarChar(150)
+  // lo que revisa gerencia antes de aprobar
+  revisionRecursos     Boolean           @default(false)
+  revisionAnticipacion Boolean           @default(false)
+  revisionCosto        Boolean           @default(false)
+  revisionOtrosEventos Boolean           @default(false)
+  revisadoPor          String?           @db.VarChar(150)
+  revisadoEn           DateTime?         @db.Timestamp(6)
+  // lo escribe gerencia al rechazar
+  motivoRechazo        String?           @db.Text
+  // se llena cuando el cambio se aplica al evento
+  aplicadoPor          String?           @db.VarChar(150)
+  aplicadoEn           DateTime?         @db.Timestamp(6)
+  historial            HistorialEvento[]
+  createdAt            DateTime          @default(now()) @db.Timestamp(6)
+  updatedAt            DateTime          @updatedAt @db.Timestamp(6)
+
+  @@index([solicitudId])
+  @@map("solicitudes_cambio")
+}
+
+// Un registro por cada dato que se le cambió al evento
+model HistorialEvento {
+  id            Int             @id @default(autoincrement())
+  solicitudId   Int
+  solicitud     Solicitud       @relation(fields: [solicitudId], references: [id], onDelete: Restrict)
+  cambioId      Int
+  cambio        SolicitudCambio @relation(fields: [cambioId], references: [id], onDelete: Restrict)
+  campo         String          @db.VarChar(50)
+  valorAnterior String?         @db.Text
+  valorNuevo    String?         @db.Text
+  usuario       String          @db.VarChar(150)
+  createdAt     DateTime        @default(now()) @db.Timestamp(6)
+
+  @@index([solicitudId])
+  @@map("historial_eventos")
+}
+
+// Categoría utilizada para agrupar los servicios ofrecidos.
+model TipoServicio {
+  id          Int        @id @default(autoincrement())
+  nombre      String     @unique @db.VarChar(100)
+  descripcion String?    @db.Text
+  activo      Boolean    @default(true)
+  servicios   Servicio[]
+  createdAt   DateTime   @default(now()) @db.Timestamp(6)
+  updatedAt   DateTime   @updatedAt @db.Timestamp(6)
+
+  @@map("tipos_servicio")
+}
+
+// Servicio comercial asociado obligatoriamente a un tipo registrado.
+model Servicio {
+  id             Int                     @id @default(autoincrement())
+  tipoServicioId Int
+  tipoServicio   TipoServicio            @relation(fields: [tipoServicioId], references: [id], onDelete: Restrict)
+  nombre         String                  @db.VarChar(150)
+  descripcion    String?                 @db.Text
+  activo         Boolean                 @default(true)
+  versiones      VersionServicio[]
+  cambios        CambioServicio[]
+  solicitudes    SolicitudServicio[]
+  cotizaciones   DetalleCotizacion[]
+  createdAt      DateTime                @default(now()) @db.Timestamp(6)
+  updatedAt      DateTime                @updatedAt @db.Timestamp(6)
+
+  @@index([tipoServicioId])
+  @@map("servicios")
+}
+
+// Precio y modalidad que estuvieron vigentes para un servicio.
+model VersionServicio {
+  id             Int                   @id @default(autoincrement())
+  servicioId     Int
+  servicio       Servicio              @relation(fields: [servicioId], references: [id], onDelete: Restrict)
+  tipoPrecio     TipoPrecio
+  precio         Int
+  estado         EstadoVersionServicio @default(activo)
+  vigenciaDesde  DateTime              @db.Date
+  vigenciaHasta  DateTime?             @db.Date
+  solicitudes    SolicitudServicio[]
+  cotizaciones   DetalleCotizacion[]
+  // lo que incluye el servicio en esta versión y el precio de cada unidad extra
+  objetos        ObjetoVersion[]
+
+  @@index([servicioId, estado])
+  @@map("versiones_servicio")
+}
+
+// Un objeto del inventario en una versión del servicio (RF-06 y RF-07): cuántas unidades vienen incluidas
+// (sin costo) y, si se ofrece como extra, cuánto cuesta cada unidad extra, fijo o por hora (los dos campos
+// van juntos o ninguno). Cantidad 0: no viene incluido, solo se ofrece como extra.
+// Editar lo que incluye crea una versión nueva sin Gerencia; los precios extra cambian con un cambio de precio
+model ObjetoVersion {
+  id                Int               @id @default(autoincrement())
+  versionServicioId Int
+  versionServicio   VersionServicio   @relation(fields: [versionServicioId], references: [id], onDelete: Restrict)
+  // si el objeto se elimina del inventario, la versión lo conserva con su nombre e inventarioId queda vacío
+  inventarioId      Int?
+  inventario        Inventario?       @relation(fields: [inventarioId], references: [id], onDelete: SetNull)
+  // copia del nombre al crear la versión (vacío solo en filas anteriores a esta columna)
+  nombre            String?           @db.VarChar(150)
+  cantidad          Int
+  tipoPrecioExtra   TipoPrecio?
+  precioExtra       Int?
+  cotizaciones      ExtraCotizacion[]
+
+  @@unique([versionServicioId, inventarioId])
+  @@index([inventarioId])
+  @@map("objetos_version")
+}
+
+// Nuevo precio o modalidad solicitado por Producción y Comercial.
+model CambioServicio {
+  id                   Int                  @id @default(autoincrement())
+  servicioId           Int
+  servicio             Servicio             @relation(fields: [servicioId], references: [id], onDelete: Restrict)
+  tipoPrecioNuevo      TipoPrecio
+  precioNuevo          Int
+  estado               EstadoCambioServicio @default(pendiente)
+  // precios extra que cambia o agrega; los demás se copian de la versión vigente al aprobar
+  preciosExtra         CambioPrecioExtra[]
+
+  @@index([servicioId])
+  @@index([estado])
+  @@map("cambios_servicio")
+}
+
+// Precio extra propuesto en un cambio de precio; al aprobarlo pasa a la versión nueva. Si el objeto se
+// elimina del inventario, la propuesta de ese objeto se borra (la versión aprobada ya tiene su copia)
+model CambioPrecioExtra {
+  cambioServicioId Int
+  cambioServicio   CambioServicio @relation(fields: [cambioServicioId], references: [id], onDelete: Cascade)
+  inventarioId     Int
+  inventario       Inventario     @relation(fields: [inventarioId], references: [id], onDelete: Cascade)
+  tipoPrecio       TipoPrecio
+  precio           Int
+
+  @@id([cambioServicioId, inventarioId])
+  @@index([inventarioId])
+  @@map("cambios_precio_extra")
+}
+
+// Relación explícita entre las solicitudes y los servicios seleccionados.
+model SolicitudServicio {
+  id                Int             @id @default(autoincrement())
+  solicitudId       Int
+  servicioId        Int
+  versionServicioId Int
+  solicitud         Solicitud       @relation(fields: [solicitudId], references: [id], onDelete: Restrict)
+  servicio          Servicio        @relation(fields: [servicioId], references: [id], onDelete: Restrict)
+  versionServicio   VersionServicio @relation(fields: [versionServicioId], references: [id], onDelete: Restrict)
+
+  @@unique([solicitudId, servicioId])
+  @@index([servicioId])
+  @@index([versionServicioId])
+  @@map("solicitudes_servicios")
+}
+
+enum EstadoCotizacion {
+  // recién creada, espera la revisión de Gerencia
+  pendiente_revision
+  // Gerencia pidió corregirla antes de aprobar
+  modificaciones_solicitadas
+  aprobada
+  enviada
+  // respuesta del cliente (la registra Producción y Comercial)
+  aceptada
+  rechazada
+  sin_respuesta
+}
+
+// Motivos que marca Gerencia al solicitar modificaciones de una cotización (RF-10)
+enum MotivoModificacion {
+  servicio_no_disponible
+  precio_desactualizado
+  otro
+}
+
+// Motivos que registra Producción y Comercial cuando el cliente no acepta la cotización (RF-10)
+enum MotivoRechazo {
+  precio
+  otra_empresa
+  evento_cancelado
+  // con este motivo la cotización queda "sin respuesta" en vez de "rechazada"
+  no_respondio
+  otro
+}
+
+// Cotización de una solicitud, calculada con los precios vigentes
+model Cotizacion {
+  id          Int                 @id @default(autoincrement())
+  solicitudId Int
+  solicitud   Solicitud           @relation(fields: [solicitudId], references: [id], onDelete: Restrict)
+  estado      EstadoCotizacion    @default(pendiente_revision)
+  total       Int
+  // horas del evento al cotizar; null solo en cotizaciones creadas antes de guardar este dato
+  horasEvento Int?
+  // día en que el cliente la aceptó (RF-10), solo fecha; los abonos no pueden tener una fecha anterior
+  aceptadaEn  DateTime?           @db.Date
+  // última vez que se envió al cliente por correo (RF-10); se puede reenviar
+  enviadaEn   DateTime?           @db.Timestamp(6)
+  // RF-09: última vez que se envió el contrato por correo (se puede reenviar), y cuándo lo firmó el cliente
+  // (respondiendo ese correo)
+  contratoEnviadoEn DateTime?     @db.Timestamp(6)
+  contratoFirmadoEn DateTime?     @db.Date
+  // lo que pidió Gerencia la última vez que solicitó modificaciones (RF-10); se conserva al reenviarla
+  motivosModificacion    MotivoModificacion[]
+  comentarioModificacion String?              @db.VarChar(1000)
+  // quién de Gerencia la revisó por última vez (aprobó o solicitó modificaciones) y cuándo
+  revisadoPor            String?              @db.VarChar(150)
+  revisadoEn             DateTime?            @db.Timestamp(6)
+  // por qué el cliente no la aceptó (RF-10) y un detalle opcional; se muestra en el historial (RF-05)
+  motivosRechazo         MotivoRechazo[]
+  detalleRechazo         String?              @db.VarChar(1000)
+  detalles    DetalleCotizacion[]
+  abonos      AbonoCliente[]
+  createdAt   DateTime            @default(now()) @db.Timestamp(6)
+  updatedAt   DateTime            @updatedAt @db.Timestamp(6)
+
+  @@index([solicitudId])
+  @@index([estado])
+  @@map("cotizaciones")
+}
+
+// Un servicio cotizado; la versión guarda el precio que tenía al cotizar
+model DetalleCotizacion {
+  id                Int             @id @default(autoincrement())
+  cotizacionId      Int
+  cotizacion        Cotizacion      @relation(fields: [cotizacionId], references: [id], onDelete: Cascade)
+  servicioId        Int
+  servicio          Servicio        @relation(fields: [servicioId], references: [id], onDelete: Restrict)
+  versionServicioId Int
+  versionServicio   VersionServicio @relation(fields: [versionServicioId], references: [id], onDelete: Restrict)
+  // unidades extra de los objetos del servicio
+  extras            ExtraCotizacion[]
+
+  @@unique([cotizacionId, servicioId])
+  @@index([servicioId])
+  @@index([versionServicioId])
+  @@map("detalles_cotizacion")
+}
+
+// Unidades extra de un objeto en una línea de la cotización (RF-07), cobradas con el precio extra que tenía
+// en la versión cotizada: fijo = precio × cantidad; por hora = precio × cantidad × horas del evento
+model ExtraCotizacion {
+  id              Int               @id @default(autoincrement())
+  detalleId       Int
+  detalle         DetalleCotizacion @relation(fields: [detalleId], references: [id], onDelete: Cascade)
+  objetoVersionId Int
+  objetoVersion   ObjetoVersion     @relation(fields: [objetoVersionId], references: [id], onDelete: Restrict)
+  cantidad        Int
+
+  @@unique([detalleId, objetoVersionId])
+  @@index([objetoVersionId])
+  @@map("extras_cotizacion")
+}
+
+// Abono que paga el cliente por una cotización aceptada (RF-08); no es un pago de PagoEvento
+model AbonoCliente {
+  id           Int        @id @default(autoincrement())
+  cotizacionId Int
+  cotizacion   Cotizacion @relation(fields: [cotizacionId], references: [id], onDelete: Restrict)
+  // pesos chilenos, entero (igual que el total de la cotización)
+  monto        Int
+  // día en que el cliente pagó; por defecto hoy, no puede ser anterior a la aceptación
+  fecha        DateTime   @db.Date
+  // cuándo se registró en el sistema
+  createdAt    DateTime   @default(now()) @db.Timestamp(6)
+
+  @@index([cotizacionId])
+  @@map("abonos_cliente")
+}
+
+enum TipoRecursoOperativo {
+  equipo
+  espacio
+  vehiculo
+}
+
+enum EstadoRecursoOperativo {
+  disponible
+  en_uso
+  mantencion
+  fuera_servicio
+}
+
+enum EstadoTareaEvento {
+  pendiente
+  completada
+}
+
+enum EstadoPagoEvento {
+  pendiente
+  pagado
+}
+
+enum EstadoCierreEvento {
+  pendiente
+  revision_gerencia
+  aprobado
+}
+
+model RecursoOperativo {
+  id          Int                    @id @default(autoincrement())
+  nombre      String                 @db.VarChar(150)
+  tipo        TipoRecursoOperativo
+  categoria   String                 @db.VarChar(100)
+  precio      Decimal?               @db.Decimal(10, 2)
+  ubicacion   String?                @db.VarChar(255)
+  estado      EstadoRecursoOperativo @default(disponible)
+  reservas    ReservaRecurso[]
+  solicitudes Solicitud[]
+  createdAt   DateTime               @default(now()) @db.Timestamp(6)
+  updatedAt   DateTime               @updatedAt @db.Timestamp(6)
+
+  @@index([tipo, categoria, estado])
+  @@map("recursos_operativos")
+}
+
+model ReservaRecurso {
+  id          Int              @id @default(autoincrement())
+  recursoId   Int
+  solicitudId Int
+  recurso     RecursoOperativo @relation(fields: [recursoId], references: [id], onDelete: Restrict)
+  solicitud   Solicitud        @relation(fields: [solicitudId], references: [id], onDelete: Restrict)
+  devueltoEn  DateTime?        @db.Timestamp(6)
+  createdAt   DateTime         @default(now()) @db.Timestamp(6)
+
+  @@unique([recursoId, solicitudId])
+  @@index([solicitudId])
+  @@map("reservas_recursos")
+}
+
+model ReservaInventario {
+  id          Int        @id @default(autoincrement())
+  inventarioId Int
+  solicitudId Int
+  cantidad    Int
+  inventario  Inventario @relation(fields: [inventarioId], references: [id], onDelete: Restrict)
+  solicitud   Solicitud  @relation(fields: [solicitudId], references: [id], onDelete: Restrict)
+  devueltoEn  DateTime?  @db.Timestamp(6)
+  createdAt   DateTime   @default(now()) @db.Timestamp(6)
+
+  @@index([inventarioId, solicitudId])
+  @@index([solicitudId])
+  @@map("reservas_inventario")
+}
+
+model PersonalEventual {
+  id           Int              @id @default(autoincrement())
+  nombre       String           @db.VarChar(150)
+  telefono     String?          @db.VarChar(30)
+  correo       String?          @db.VarChar(255)
+  esContacto   Boolean          @default(false)
+  asignaciones PersonalEvento[]
+  createdAt    DateTime         @default(now()) @db.Timestamp(6)
+  updatedAt    DateTime         @updatedAt @db.Timestamp(6)
+
+  @@index([esContacto, nombre])
+  @@map("personal_eventual")
+}
+
+model PersonalEvento {
+  id          Int              @id @default(autoincrement())
+  solicitudId Int
+  personalId  Int
+  funcion     String?          @db.VarChar(100)
+  solicitud   Solicitud        @relation(fields: [solicitudId], references: [id], onDelete: Restrict)
+  personal    PersonalEventual @relation(fields: [personalId], references: [id], onDelete: Restrict)
+  tareas      TareaPersonal[]
+  createdAt   DateTime         @default(now()) @db.Timestamp(6)
+
+  @@unique([solicitudId, personalId])
+  @@index([personalId])
+  @@map("personal_eventos")
+}
+
+model TareaEvento {
+  id           Int               @id @default(autoincrement())
+  solicitudId  Int
+  titulo       String            @db.VarChar(150)
+  descripcion  String?           @db.Text
+  estado       EstadoTareaEvento @default(pendiente)
+  solicitud    Solicitud         @relation(fields: [solicitudId], references: [id], onDelete: Restrict)
+  responsables TareaPersonal[]
+  createdAt    DateTime          @default(now()) @db.Timestamp(6)
+  updatedAt    DateTime          @updatedAt @db.Timestamp(6)
+
+  @@index([solicitudId, estado])
+  @@map("tareas_evento")
+}
+
+model TareaPersonal {
+  tareaId          Int
+  personalEventoId Int
+  tarea            TareaEvento    @relation(fields: [tareaId], references: [id], onDelete: Restrict)
+  personalEvento   PersonalEvento @relation(fields: [personalEventoId], references: [id], onDelete: Restrict)
+  createdAt        DateTime       @default(now()) @db.Timestamp(6)
+
+  @@id([tareaId, personalEventoId])
+  @@index([personalEventoId])
+  @@map("tareas_personal")
+}
+
+model PagoEvento {
+  id          Int              @id @default(autoincrement())
+  solicitudId Int
+  concepto    String           @db.VarChar(150)
+  monto       Decimal          @db.Decimal(10, 2)
+  estado      EstadoPagoEvento @default(pendiente)
+  solicitud   Solicitud        @relation(fields: [solicitudId], references: [id], onDelete: Restrict)
+  createdAt   DateTime         @default(now()) @db.Timestamp(6)
+  updatedAt   DateTime         @updatedAt @db.Timestamp(6)
+
+  @@index([solicitudId, estado])
+  @@map("pagos_evento")
+}
+
+model CierreEvento {
+  id                 Int                @id @default(autoincrement())
+  solicitudId        Int                @unique
+  estado             EstadoCierreEvento @default(pendiente)
+  encuestaConforme   Boolean?
+  encuestaComentario String?            @db.Text
+  solicitadoEn       DateTime?          @db.Timestamp(6)
+  aprobadoPorId      Int?
+  aprobadoPor        User?              @relation(fields: [aprobadoPorId], references: [id], onDelete: SetNull)
+  aprobadoEn         DateTime?          @db.Timestamp(6)
+  solicitud          Solicitud          @relation(fields: [solicitudId], references: [id], onDelete: Restrict)
+  createdAt          DateTime           @default(now()) @db.Timestamp(6)
+  updatedAt          DateTime           @updatedAt @db.Timestamp(6)
+
+  @@map("cierres_evento")
+}
