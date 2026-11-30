@@ -272,9 +272,11 @@ model ObjetoVersion {
   id                Int               @id @default(autoincrement())
   versionServicioId Int
   versionServicio   VersionServicio   @relation(fields: [versionServicioId], references: [id], onDelete: Restrict)
-  inventarioId      Int
-  // FIXME: si se elimina un objeto que alguna versión incluye, eliminar() del inventario responde 500; falta decidir qué hacer
-  inventario        Inventario        @relation(fields: [inventarioId], references: [id], onDelete: Restrict)
+  // si el objeto se elimina del inventario, la versión lo conserva con su nombre e inventarioId queda vacío
+  inventarioId      Int?
+  inventario        Inventario?       @relation(fields: [inventarioId], references: [id], onDelete: SetNull)
+  // copia del nombre al crear la versión (vacío solo en filas anteriores a esta columna)
+  nombre            String?           @db.VarChar(150)
   cantidad          Int
   tipoPrecioExtra   TipoPrecio?
   precioExtra       Int?
@@ -301,12 +303,13 @@ model CambioServicio {
   @@map("cambios_servicio")
 }
 
-// Precio extra propuesto en un cambio de precio; al aprobarlo pasa a la versión nueva
+// Precio extra propuesto en un cambio de precio; al aprobarlo pasa a la versión nueva. Si el objeto se
+// elimina del inventario, la propuesta de ese objeto se borra (la versión aprobada ya tiene su copia)
 model CambioPrecioExtra {
   cambioServicioId Int
   cambioServicio   CambioServicio @relation(fields: [cambioServicioId], references: [id], onDelete: Cascade)
   inventarioId     Int
-  inventario       Inventario     @relation(fields: [inventarioId], references: [id], onDelete: Restrict)
+  inventario       Inventario     @relation(fields: [inventarioId], references: [id], onDelete: Cascade)
   tipoPrecio       TipoPrecio
   precio           Int
 
