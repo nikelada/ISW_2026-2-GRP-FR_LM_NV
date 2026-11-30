@@ -3,8 +3,14 @@ import { api } from './api.js';
 // Cotizaciones aceptadas por el cliente, con sus abonos, abono actual, mínimo y saldo pendiente
 export const listar = () => api.get('/abonos-cliente');
 
-// RF-08: { cotizacionId, monto, fecha: 'AAAA-MM-DD' }; responde la cotización y si el evento quedó confirmado
+// RF-08: { cotizacionId, monto, fecha: 'AAAA-MM-DD' }; responde la cotización con sus abonos
 export const registrar = (datos) => api.post('/abonos-cliente', datos);
 
 // RF-08: envía al cliente por correo el comprobante de un abono; responde el número del comprobante y a qué correo se envió
 export const enviarComprobante = (abonoId) => api.post(`/abonos-cliente/${abonoId}/comprobante`);
+
+// RF-09: envía (o reenvía) al cliente el contrato de una cotización aceptada; responde { cotizacion, correo }
+export const enviarContrato = (cotizacionId) => api.post(`/abonos-cliente/cotizaciones/${cotizacionId}/contrato`);
+
+// RF-09: confirma el evento registrando cuándo firmó el cliente el contrato { fechaFirma: 'AAAA-MM-DD' }
+export const confirmarEvento = (cotizacionId, datos) => api.patch(`/abonos-cliente/cotizaciones/${cotizacionId}/confirmar`, datos);
