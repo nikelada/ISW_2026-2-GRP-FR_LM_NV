@@ -37,13 +37,13 @@ const ESTADOS = {
 const VISTAS = {
   cotizar: 'Cotización pendiente',
   aprobar: 'Revisión pendiente',
-  aprobadas: 'Cotización aprobada'
+  aprobadas: 'Aprobada o enviada'
 };
 
 const VACIO_POR_VISTA = {
   cotizar: 'No hay solicitudes pendientes de cotizar.',
   aprobar: 'No hay cotizaciones pendientes de revisión.',
-  aprobadas: 'No hay cotizaciones aprobadas.'
+  aprobadas: 'No hay cotizaciones aprobadas ni enviadas al cliente.'
 };
 
 const LABEL_TIPO_PRECIO = { fijo: 'Precio fijo', por_hora: 'Por hora' };
@@ -139,8 +139,8 @@ export default function CotizacionesPage({ user, params }) {
 
   const porCotizar = useFetch(useCallback(() => (puedeCotizar ? cotizacionService.listarPorCotizar() : sinResultados()), [puedeCotizar]));
   const porAprobar = useFetch(useCallback(() => cotizacionService.listar({ estado: 'pendiente_revision' }), []));
-  // Las aprobadas por Gerencia, para que Producción y Comercial siga con ellas
-  const aprobadas = useFetch(useCallback(() => (puedeCotizar ? cotizacionService.listar({ estado: 'aprobada' }) : sinResultados()), [puedeCotizar]));
+  // Las aprobadas por Gerencia y las ya enviadas al cliente, para que Producción y Comercial siga con ellas
+  const aprobadas = useFetch(useCallback(() => (puedeCotizar ? cotizacionService.listar({ estado: 'aprobada,enviada' }) : sinResultados()), [puedeCotizar]));
   const catalogo = useFetch(useCallback(() => (puedeCotizar ? servicioService.listar() : sinResultados()), [puedeCotizar]));
 
   const enCotizar = vista === 'cotizar';
@@ -183,14 +183,20 @@ export default function CotizacionesPage({ user, params }) {
     aprobadas.recargar();
   }
 
-  // Aceptada por el cliente, sale de "Cotización aprobada"
-  function alAceptar(aceptada) {
-    setSeleccionadoId(null);
-    setAviso(`Cotización de ${aceptada.solicitud.cliente} aceptada por el cliente.`);
+  // Enviada (o reenviada) al cliente: sigue en "Aprobada o enviada", ahora para registrar su respuesta
+  function alEnviarCliente({ cotizacion, correo }) {
+    setAviso(`Cotización de ${cotizacion.solicitud.cliente} enviada a ${correo}. Cuando responda, registra si la acepta o no.`);
     aprobadas.recargar();
   }
 
-  // El cliente no la aceptó: sale de "Cotización aprobada" y la solicitud vuelve a "Cotización pendiente"
+  // Aceptada por el cliente, sale de "Aprobada o enviada" y ya se pueden registrar sus abonos
+  function alAceptar(aceptada) {
+    setSeleccionadoId(null);
+    setAviso(`Cotización de ${aceptada.solicitud.cliente} aceptada por el cliente. Ya puedes registrar sus abonos en Abonos.`);
+    aprobadas.recargar();
+  }
+
+  // El cliente no la aceptó: sale de "Aprobada o enviada" y la solicitud vuelve a "Cotización pendiente"
   function alRechazar(cotizacion) {
     setSeleccionadoId(null);
     setAviso(
@@ -252,7 +258,7 @@ export default function CotizacionesPage({ user, params }) {
               ? <Vacio>Cargando…</Vacio>
               : <CotizarSolicitud key={seleccionado.id} solicitud={seleccionado} catalogo={catalogo.datos} errorCatalogo={catalogo.error} onEnviada={alEnviar} />
           ) : (
-            <DetalleCotizacion key={seleccionado.id} cotizacion={seleccionado} user={user} onAprobada={alAprobar} onAceptada={alAceptar} onRechazada={alRechazar} onModificacionesSolicitadas={alSolicitarModificaciones} />
+            <DetalleCotizacion key={seleccionado.id} cotizacion={seleccionado} user={user} onAprobada={alAprobar} onEnviadaCliente={alEnviarCliente} onAceptada={alAceptar} onRechazada={alRechazar} onModificacionesSolicitadas={alSolicitarModificaciones} />
           )}
         </Panel>
       </div>
@@ -347,12 +353,14 @@ function DetalleCalculo({ detalles, total, accion, onQuitar, deshabilitado = fal
   );
 }
 
-function DetalleCotizacion({ cotizacion: c, user, onAprobada, onAceptada, onRechazada, onModificacionesSolicitadas }) {
+function DetalleCotizacion({ cotizacion: c, user, onAprobada, onEnviadaCliente, onAceptada, onRechazada, onModificacionesSolicitadas }) {
   const { solicitud } = c;
   // RF-10: Gerencia revisa las cotizaciones que están en su revisión
   const puedeRevisar = esGerencia(user) && c.estado === 'pendiente_revision';
-  // RF-10: Producción y Comercial registra que el cliente aceptó una cotización aprobada
-  const puedeAceptar = esProduccion(user) && c.estado === 'aprobada';
+  // RF-10: Producción y Comercial envía al cliente la cotización aprobada (o la reenvía) y, una vez
+  // enviada, registra si el cliente la acepta o no
+  const puedeEnviar = esProduccion(user) && ['aprobada', 'enviada'].includes(c.estado);
+  const puedeAceptar = esProduccion(user) && c.estado === 'enviada';
   const [procesando, setProcesando] = useState('');
   const [error, setError] = useState('');
   // Formulario de Gerencia para solicitar modificaciones
@@ -432,6 +440,10 @@ function DetalleCotizacion({ cotizacion: c, user, onAprobada, onAceptada, onRech
 
   const aprobar = () => ejecutar('aprobar', cotizacionService.aprobar, onAprobada);
   const aceptar = () => ejecutar('aceptar', cotizacionService.aceptar, onAceptada);
+  const enviarCliente = () => ejecutar('enviar', cotizacionService.enviar, (resultado) => {
+    setProcesando('');
+    onEnviadaCliente(resultado);
+  });
 
   return (
     <>
@@ -447,7 +459,9 @@ function DetalleCotizacion({ cotizacion: c, user, onAprobada, onAceptada, onRech
         ...datosParaRevisar(solicitud),
         ['Registrada', fechaHora(c.createdAt)],
         // quién de Gerencia la revisó por última vez y cuándo
-        ['Revisada por', c.revisadoPor ? `${c.revisadoPor} · ${fechaHora(c.revisadoEn)}` : null]
+        ['Revisada por', c.revisadoPor ? `${c.revisadoPor} · ${fechaHora(c.revisadoEn)}` : null],
+        // última vez que se envió al cliente por correo
+        ['Enviada al cliente', c.enviadaEn ? fechaHora(c.enviadaEn) : null]
       ]} />
       {/* Si se reenvió después de que Gerencia pidió modificaciones, se ve lo que había pedido */}
       {c.motivosModificacion?.length > 0 && (
@@ -498,13 +512,25 @@ function DetalleCotizacion({ cotizacion: c, user, onAprobada, onAceptada, onRech
           </div>
         </section>
       )}
+      {puedeEnviar && c.estado === 'aprobada' && (
+        <div className="mt-5 grid gap-2.5">
+          <Boton onClick={enviarCliente} disabled={Boolean(procesando)}>
+            <span>{procesando === 'enviar' ? 'Enviando…' : 'Enviar al cliente por correo'}</span><span aria-hidden="true">→</span>
+          </Boton>
+          <p className="text-xs text-stone-500">Cuando el cliente responda, registra aquí si la acepta o no.</p>
+        </div>
+      )}
       {puedeAceptar && !rechazando && (
         <div className="mt-5 grid gap-2.5">
+          <p className="text-xs text-stone-500">Registra la respuesta del cliente. Al aceptarla se pueden registrar sus abonos.</p>
           <Boton onClick={aceptar} disabled={Boolean(procesando)}>
             <span>{procesando === 'aceptar' ? 'Aceptando…' : 'Aceptar cotización'}</span><span aria-hidden="true">→</span>
           </Boton>
           <Boton variante="secundario" disabled={Boolean(procesando)} onClick={() => setRechazando(true)}>
             Rechazar cotización
+          </Boton>
+          <Boton variante="enlace" className="justify-self-start" disabled={Boolean(procesando)} onClick={enviarCliente}>
+            {procesando === 'enviar' ? 'Reenviando…' : 'Reenviar al cliente'}
           </Boton>
         </div>
       )}
