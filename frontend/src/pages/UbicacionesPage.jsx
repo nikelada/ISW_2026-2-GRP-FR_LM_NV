@@ -9,7 +9,7 @@ import { useFetch } from '../hooks/useFetch.js';
 import * as operacionesService from '../services/operacionesService.js';
 import * as ubicacionesService from '../services/ubicacionesService.js';
 
-const RECURSO_VACIO = { nombre: '', tipo: 'espacio', ubicacion: '', estado: 'disponible' };
+const RECURSO_VACIO = { nombre: '', tipo: 'espacio', categoria: '', ubicacion: '', estado: 'disponible' };
 const ESTADOS_RECURSO = ['disponible', 'en_uso', 'mantencion', 'fuera_servicio'];
 const etiqueta = (texto = '') => texto.replaceAll('_', ' ');
 
@@ -34,7 +34,14 @@ export default function UbicacionesPage() {
   );
   const [recursoForm, setRecursoForm] = useState(RECURSO_VACIO);
   const [recursoEditando, setRecursoEditando] = useState(null);
+  const [filtrosDisponibilidad, setFiltrosDisponibilidad] = useState({
+    fecha: '',
+    horaInicio: '',
+    horaFin: '',
+    categoria: ''
+  });
   const [disponibilidad, setDisponibilidad] = useState([]);
+  const [consultaAplicada, setConsultaAplicada] = useState(null);
   const [consultaRealizada, setConsultaRealizada] = useState(false);
   const [aviso, setAviso] = useState(null);
   const [ocupado, setOcupado] = useState(false);
@@ -42,13 +49,53 @@ export default function UbicacionesPage() {
   const cerrado = evento?.cierre?.estado === 'aprobado';
 
   useEffect(() => {
-    if (!eventoId && eventosFetch.datos.length) setEventoId(String(eventosFetch.datos[0].id));
+    if (!eventoId && eventosFetch.datos.length) {
+      const primero = eventosFetch.datos[0];
+      setEventoId(String(primero.id));
+      setFiltrosDisponibilidad({
+        fecha: primero.fecha || '',
+        horaInicio: primero.horaInicio || '',
+        horaFin: primero.horaFin || '',
+        categoria: ''
+      });
+    }
   }, [eventoId, eventosFetch.datos]);
 
-  useEffect(() => {
+  const consultaCoincideEvento = Boolean(
+    evento
+    && consultaAplicada?.solicitudId === evento.id
+    && consultaAplicada.fecha === evento.fecha
+    && consultaAplicada.horaInicio === evento.horaInicio
+    && consultaAplicada.horaFin === evento.horaFin
+    && filtrosDisponibilidad.fecha === consultaAplicada.fecha
+    && filtrosDisponibilidad.horaInicio === consultaAplicada.horaInicio
+    && filtrosDisponibilidad.horaFin === consultaAplicada.horaFin
+    && filtrosDisponibilidad.categoria === consultaAplicada.categoria
+  );
+  const categorias = [...new Set(
+    recursosFetch.datos.map((recurso) => recurso.categoria).filter(Boolean)
+  )].sort((a, b) => a.localeCompare(b, 'es'));
+
+  function seleccionarEvento(id) {
+    setEventoId(id);
+    const seleccionado = eventosFetch.datos.find((item) => String(item.id) === id);
+    setFiltrosDisponibilidad({
+      fecha: seleccionado?.fecha || '',
+      horaInicio: seleccionado?.horaInicio || '',
+      horaFin: seleccionado?.horaFin || '',
+      categoria: ''
+    });
     setDisponibilidad([]);
+    setConsultaAplicada(null);
     setConsultaRealizada(false);
-  }, [eventoId]);
+  }
+
+  function cambiarFiltro(nombre, valor) {
+    setFiltrosDisponibilidad((actual) => ({ ...actual, [nombre]: valor }));
+    setDisponibilidad([]);
+    setConsultaAplicada(null);
+    setConsultaRealizada(false);
+  }
 
   async function guardarRecurso(event) {
     event.preventDefault();
@@ -57,6 +104,7 @@ export default function UbicacionesPage() {
     const datos = {
       ...recursoForm,
       nombre: recursoForm.nombre.trim(),
+      categoria: recursoForm.categoria.trim(),
       ubicacion: recursoForm.ubicacion.trim()
     };
     try {
@@ -81,19 +129,21 @@ export default function UbicacionesPage() {
     setAviso(null);
     setDisponibilidad([]);
     setConsultaRealizada(false);
-    if (!evento?.fecha || !evento.horaInicio || !evento.horaFin) {
-      setAviso({ tipo: 'error', texto: 'El evento debe tener fecha y horario para consultar disponibilidad.' });
-      return;
-    }
+    const coincideConEvento = Boolean(
+      evento
+      && filtrosDisponibilidad.fecha === evento.fecha
+      && filtrosDisponibilidad.horaInicio === evento.horaInicio
+      && filtrosDisponibilidad.horaFin === evento.horaFin
+    );
+    const consulta = {
+      ...filtrosDisponibilidad,
+      tipo: 'espacio',
+      ...(coincideConEvento ? { solicitudId: evento.id } : {})
+    };
     try {
-      const resultado = await ubicacionesService.consultarDisponibilidad({
-        fecha: evento.fecha,
-        horaInicio: evento.horaInicio,
-        horaFin: evento.horaFin,
-        tipo: 'espacio',
-        solicitudId: evento.id
-      });
+      const resultado = await ubicacionesService.consultarDisponibilidad(consulta);
       setDisponibilidad(resultado);
+      setConsultaAplicada(consulta);
       setConsultaRealizada(true);
     } catch (error) {
       setAviso({ tipo: 'error', texto: error.message });
@@ -101,6 +151,10 @@ export default function UbicacionesPage() {
   }
 
   async function reservar(recursoId) {
+    if (!evento || !consultaCoincideEvento || cerrado) {
+      setAviso({ tipo: 'error', texto: 'Para reservar, consulta la disponibilidad con la fecha y horario del evento confirmado seleccionado.' });
+      return;
+    }
     setOcupado(true);
     setAviso(null);
     try {
@@ -121,6 +175,7 @@ export default function UbicacionesPage() {
       .filter((reserva) => reserva.recurso.tipo === 'espacio')
       .map((reserva) => reserva.recursoId)
   );
+  const idsAExcluir = consultaCoincideEvento ? idsReservados : new Set();
   const opcionesEvento = eventosFetch.datos.map((item) => (
     <option key={item.id} value={item.id}>
       #{item.id} · {item.cliente.nombre} · {item.fecha} {item.horaInicio}-{item.horaFin}
@@ -145,6 +200,9 @@ export default function UbicacionesPage() {
             <Campo etiqueta="Nombre del espacio">
               <input required maxLength={150} value={recursoForm.nombre} onChange={(e) => setRecursoForm({ ...recursoForm, nombre: e.target.value })} />
             </Campo>
+            <Campo etiqueta="Categoría">
+              <input required maxLength={100} value={recursoForm.categoria} onChange={(e) => setRecursoForm({ ...recursoForm, categoria: e.target.value })} />
+            </Campo>
             <Campo etiqueta="Dirección o ubicación">
               <input required maxLength={255} value={recursoForm.ubicacion} onChange={(e) => setRecursoForm({ ...recursoForm, ubicacion: e.target.value })} />
             </Campo>
@@ -168,11 +226,12 @@ export default function UbicacionesPage() {
             : (
               <div className="mt-5 overflow-x-auto">
                 <table className="w-full text-left text-sm">
-                  <thead><tr className="border-b border-stone-200 text-stone-500"><th className="p-2">Espacio</th><th className="p-2">Ubicación</th><th className="p-2">Estado</th><th className="p-2"></th></tr></thead>
+                  <thead><tr className="border-b border-stone-200 text-stone-500"><th className="p-2">Espacio</th><th className="p-2">Categoría</th><th className="p-2">Ubicación</th><th className="p-2">Estado</th><th className="p-2"></th></tr></thead>
                   <tbody>
                     {recursosFetch.datos.map((recurso) => (
                       <tr key={recurso.id} className="border-b border-stone-100">
                         <td className="p-2 font-semibold">{recurso.nombre}</td>
+                        <td className="p-2">{recurso.categoria}</td>
                         <td className="p-2">{recurso.ubicacion || 'Sin ubicación'}</td>
                         <td className="p-2">{etiqueta(recurso.estado)}</td>
                         <td className="p-2 text-right">
@@ -181,6 +240,7 @@ export default function UbicacionesPage() {
                             setRecursoForm({
                               nombre: recurso.nombre,
                               tipo: recurso.tipo,
+                              categoria: recurso.categoria || '',
                               ubicacion: recurso.ubicacion || '',
                               estado: recurso.estado
                             });
@@ -197,7 +257,7 @@ export default function UbicacionesPage() {
         <div className="grid gap-4">
           <Panel>
             <Campo etiqueta="Evento confirmado">
-              <select aria-label="Evento confirmado" value={eventoId} onChange={(e) => setEventoId(e.target.value)}>
+              <select aria-label="Evento confirmado" value={eventoId} onChange={(e) => seleccionarEvento(e.target.value)}>
                 <option value="">Seleccionar evento</option>
                 {opcionesEvento}
               </select>
@@ -207,48 +267,63 @@ export default function UbicacionesPage() {
             {evento && <p className="mt-3 text-sm text-stone-600">{evento.fecha} · {evento.horaInicio}-{evento.horaFin} · {evento.lugar || 'Sin lugar'}</p>}
           </Panel>
 
-          {evento && (
-            <Panel>
-              <h2 className="mb-3 text-lg font-bold">Reservas de espacios</h2>
-              {cerrado
-                ? <Aviso tipo="warning"><p>El cierre del evento ya fue aprobado; no se pueden modificar sus reservas.</p></Aviso>
-                : (
-                  <form className="mb-4 grid gap-3" onSubmit={buscarDisponibilidad}>
-                    <Boton type="submit" disabled={ocupado}>Consultar disponibilidad</Boton>
-                  </form>
-                )}
-              {agruparReservasEspacio(evento.reservasRecursos).length > 0 && (
-                <ul className="mb-4 grid gap-2">
-                  {agruparReservasEspacio(evento.reservasRecursos).map((reserva) => (
-                    <li key={reserva.id} className="rounded border border-stone-200 p-3 text-sm">
-                      <strong>{reserva.recurso.nombre}</strong> · {reserva.recurso.ubicacion || 'Ubicación no registrada'}
-                      <span className="block text-stone-500">{reserva.devueltoEn ? 'Devuelto' : 'Reservado para este evento'}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {disponibilidad.length > 0 && (
-                <ul className="grid gap-2">
-                  {disponibilidad.filter((recurso) => !idsReservados.has(recurso.id)).map((recurso) => {
-                    return (
-                      <li key={recurso.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-stone-200 p-3 text-sm">
-                        <span>
-                          <strong>{recurso.nombre}</strong>
-                          <span className="block text-stone-500">{recurso.ubicacion || 'Ubicación no registrada'}</span>
-                          {recurso.motivo && <span className="block text-amber-800">{recurso.motivo}</span>}
-                        </span>
-                        <span className={recurso.disponible ? 'font-semibold text-teal-800' : 'font-semibold text-stone-500'}>{recurso.disponible ? 'Disponible' : 'No disponible'}</span>
-                        {recurso.disponible && !cerrado && (
-                          <Boton disabled={ocupado} onClick={() => reservar(recurso.id)}>Reservar</Boton>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {consultaRealizada && disponibilidad.length === 0 && <p className="text-sm text-stone-500">No se encontraron espacios que coincidan con el filtro.</p>}
-            </Panel>
-          )}
+          <Panel>
+            <h2 className="mb-3 text-lg font-bold">Consultar disponibilidad de espacios</h2>
+            {cerrado && <Aviso tipo="warning"><p>El cierre del evento ya fue aprobado; no se pueden modificar sus reservas.</p></Aviso>}
+            <form className="mb-4 grid gap-3 sm:grid-cols-2" onSubmit={buscarDisponibilidad}>
+              <Campo etiqueta="Fecha">
+                <input type="date" required value={filtrosDisponibilidad.fecha} onChange={(e) => cambiarFiltro('fecha', e.target.value)} />
+              </Campo>
+              <Campo etiqueta="Categoría">
+                <select value={filtrosDisponibilidad.categoria} onChange={(e) => cambiarFiltro('categoria', e.target.value)}>
+                  <option value="">Todas las categorías</option>
+                  {categorias.map((categoria) => <option key={categoria} value={categoria}>{categoria}</option>)}
+                </select>
+              </Campo>
+              <Campo etiqueta="Hora de inicio">
+                <input type="time" required value={filtrosDisponibilidad.horaInicio} onChange={(e) => cambiarFiltro('horaInicio', e.target.value)} />
+              </Campo>
+              <Campo etiqueta="Hora de término">
+                <input type="time" required value={filtrosDisponibilidad.horaFin} onChange={(e) => cambiarFiltro('horaFin', e.target.value)} />
+              </Campo>
+              <div className="sm:col-span-2">
+                <Boton type="submit" disabled={ocupado}>Consultar disponibilidad</Boton>
+              </div>
+            </form>
+            {evento && !consultaCoincideEvento && consultaAplicada && (
+              <p className="mb-3 text-sm text-amber-800">
+                Para reservar, consulta con la fecha y horario del evento confirmado seleccionado.
+              </p>
+            )}
+            {evento && agruparReservasEspacio(evento.reservasRecursos).length > 0 && (
+              <ul className="mb-4 grid gap-2">
+                {agruparReservasEspacio(evento.reservasRecursos).map((reserva) => (
+                  <li key={reserva.id} className="rounded border border-stone-200 p-3 text-sm">
+                    <strong>{reserva.recurso.nombre}</strong> · {reserva.recurso.ubicacion || 'Ubicación no registrada'}
+                    <span className="block text-stone-500">{reserva.devueltoEn ? 'Devuelto' : 'Reservado para este evento'}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {disponibilidad.length > 0 && (
+              <ul className="grid gap-2">
+                {disponibilidad.filter((recurso) => !idsAExcluir.has(recurso.id)).map((recurso) => (
+                  <li key={recurso.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-stone-200 p-3 text-sm">
+                    <span>
+                      <strong>{recurso.nombre}</strong>
+                      <span className="block text-stone-500">{recurso.categoria} · {recurso.ubicacion || 'Ubicación no registrada'}</span>
+                      {recurso.motivo && <span className="block text-amber-800">{recurso.motivo}</span>}
+                    </span>
+                    <span className={recurso.disponible ? 'font-semibold text-teal-800' : 'font-semibold text-stone-500'}>{recurso.disponible ? 'Disponible' : 'No disponible'}</span>
+                    {recurso.disponible && consultaCoincideEvento && !cerrado && (
+                      <Boton disabled={ocupado} onClick={() => reservar(recurso.id)}>Reservar</Boton>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {consultaRealizada && disponibilidad.length === 0 && <p className="text-sm text-stone-500">No se encontraron espacios que coincidan con el filtro.</p>}
+          </Panel>
         </div>
       </div>
     </>

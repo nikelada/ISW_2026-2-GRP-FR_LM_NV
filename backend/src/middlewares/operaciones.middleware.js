@@ -6,6 +6,9 @@ const ESTADOS_RECURSO = ['disponible', 'en_uso', 'mantencion', 'fuera_servicio']
 export function validarRecurso(req, res, next) {
   const nombre = String(req.body.nombre || '').trim();
   const tipo = String(req.body.tipo || '');
+  const categoria = req.body.categoria === undefined
+    ? 'Sin categoría'
+    : String(req.body.categoria).trim();
   const ubicacion = String(req.body.ubicacion || '').trim();
   const estado = String(req.body.estado || 'disponible');
   if (!nombre || nombre.length > 150) {
@@ -14,18 +17,22 @@ export function validarRecurso(req, res, next) {
   if (!TIPOS_RECURSO.includes(tipo)) {
     return res.status(400).json({ message: 'Selecciona un tipo de recurso válido.' });
   }
+  if (!categoria || categoria.length > 100) {
+    return res.status(400).json({ message: 'La categoría es obligatoria y no puede superar 100 caracteres.' });
+  }
   if (!ubicacion || ubicacion.length > 255) {
     return res.status(400).json({ message: 'La ubicación es obligatoria y no puede superar 255 caracteres.' });
   }
   if (!ESTADOS_RECURSO.includes(estado)) {
     return res.status(400).json({ message: 'Selecciona un estado de recurso válido.' });
   }
-  req.body = { nombre, tipo, categoria: 'Sin categoría', ubicacion, estado };
+  req.body = { nombre, tipo, categoria, ubicacion, estado };
   next();
 }
 
 export function validarConsultaRecursos(req, res, next) {
   const { fecha = '', horaInicio = '', horaFin = '' } = req.query;
+  const categoria = String(req.query.categoria || '').trim();
   const tipo = String(req.query.tipo || '');
   const solicitudId = req.query.solicitudId ? Number(req.query.solicitudId) : undefined;
   if (!esFechaValida(String(fecha)) || !esHoraValida(String(horaInicio)) || !esHoraValida(String(horaFin))) {
@@ -37,6 +44,9 @@ export function validarConsultaRecursos(req, res, next) {
   if (tipo && !TIPOS_RECURSO.includes(tipo)) {
     return res.status(400).json({ message: 'Selecciona un tipo de recurso válido.' });
   }
+  if (categoria.length > 100) {
+    return res.status(400).json({ message: 'La categoría no puede superar 100 caracteres.' });
+  }
   if (solicitudId !== undefined && (!Number.isInteger(solicitudId) || solicitudId <= 0)) {
     return res.status(400).json({ message: 'Identificador de evento inválido.' });
   }
@@ -44,6 +54,7 @@ export function validarConsultaRecursos(req, res, next) {
     fecha: String(fecha),
     horaInicio: String(horaInicio).slice(0, 5),
     horaFin: String(horaFin).slice(0, 5),
+    categoria: categoria || undefined,
     tipo: tipo || 'espacio',
     solicitudId
   };
