@@ -14,4 +14,8 @@ export const crear = (datos) => api.post('/servicios', datos);
 
 export const actualizar = (id, datos) => api.put(`/servicios/${id}`, datos);
 
+export const desactivar = (id) => api.patch(`/servicios/${id}/desactivar`);
+
+export const activar = (id) => api.patch(`/servicios/${id}/activar`);
+
 export const solicitarCambio = (id, datos) => api.post(`/servicios/${id}/cambios`, datos);

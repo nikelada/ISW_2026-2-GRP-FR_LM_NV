@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import DataTable from '../components/DataTable.jsx';
 import EncabezadoPagina from '../components/EncabezadoPagina.jsx';
 import { textoEspacio } from '../components/SelectorLugar.jsx';
@@ -37,13 +37,13 @@ const ESTADOS = {
 const VISTAS = {
   cotizar: 'Cotización pendiente',
   aprobar: 'Revisión pendiente',
-  aprobadas: 'Cotización aprobada'
+  aprobadas: 'Aprobada o enviada'
 };
 
 const VACIO_POR_VISTA = {
   cotizar: 'No hay solicitudes pendientes de cotizar.',
   aprobar: 'No hay cotizaciones pendientes de revisión.',
-  aprobadas: 'No hay cotizaciones aprobadas.'
+  aprobadas: 'No hay cotizaciones aprobadas ni enviadas al cliente.'
 };
 
 const LABEL_TIPO_PRECIO = { fijo: 'Precio fijo', por_hora: 'Por hora' };
@@ -139,8 +139,8 @@ export default function CotizacionesPage({ user, params }) {
 
   const porCotizar = useFetch(useCallback(() => (puedeCotizar ? cotizacionService.listarPorCotizar() : sinResultados()), [puedeCotizar]));
   const porAprobar = useFetch(useCallback(() => cotizacionService.listar({ estado: 'pendiente_revision' }), []));
-  // Las aprobadas por Gerencia, para que Producción y Comercial siga con ellas
-  const aprobadas = useFetch(useCallback(() => (puedeCotizar ? cotizacionService.listar({ estado: 'aprobada' }) : sinResultados()), [puedeCotizar]));
+  // Las aprobadas por Gerencia y las ya enviadas al cliente, para que Producción y Comercial siga con ellas
+  const aprobadas = useFetch(useCallback(() => (puedeCotizar ? cotizacionService.listar({ estado: 'aprobada,enviada' }) : sinResultados()), [puedeCotizar]));
   const catalogo = useFetch(useCallback(() => (puedeCotizar ? servicioService.listar() : sinResultados()), [puedeCotizar]));
 
   const enCotizar = vista === 'cotizar';
@@ -183,14 +183,20 @@ export default function CotizacionesPage({ user, params }) {
     aprobadas.recargar();
   }
 
-  // Aceptada por el cliente, sale de "Cotización aprobada"
-  function alAceptar(aceptada) {
-    setSeleccionadoId(null);
-    setAviso(`Cotización de ${aceptada.solicitud.cliente} aceptada por el cliente.`);
+  // Enviada (o reenviada) al cliente: sigue en "Aprobada o enviada", ahora para registrar su respuesta
+  function alEnviarCliente({ cotizacion, correo }) {
+    setAviso(`Cotización de ${cotizacion.solicitud.cliente} enviada a ${correo}. Cuando responda, registra si la acepta o no.`);
     aprobadas.recargar();
   }
 
-  // El cliente no la aceptó: sale de "Cotización aprobada" y la solicitud vuelve a "Cotización pendiente"
+  // Aceptada por el cliente, sale de "Aprobada o enviada" y ya se pueden registrar sus abonos
+  function alAceptar(aceptada) {
+    setSeleccionadoId(null);
+    setAviso(`Cotización de ${aceptada.solicitud.cliente} aceptada por el cliente. Ya puedes registrar sus abonos en Abonos.`);
+    aprobadas.recargar();
+  }
+
+  // El cliente no la aceptó: sale de "Aprobada o enviada" y la solicitud vuelve a "Cotización pendiente"
   function alRechazar(cotizacion) {
     setSeleccionadoId(null);
     setAviso(
@@ -252,7 +258,7 @@ export default function CotizacionesPage({ user, params }) {
               ? <Vacio>Cargando…</Vacio>
               : <CotizarSolicitud key={seleccionado.id} solicitud={seleccionado} catalogo={catalogo.datos} errorCatalogo={catalogo.error} onEnviada={alEnviar} />
           ) : (
-            <DetalleCotizacion key={seleccionado.id} cotizacion={seleccionado} user={user} onAprobada={alAprobar} onAceptada={alAceptar} onRechazada={alRechazar} onModificacionesSolicitadas={alSolicitarModificaciones} />
+            <DetalleCotizacion key={seleccionado.id} cotizacion={seleccionado} user={user} onAprobada={alAprobar} onEnviadaCliente={alEnviarCliente} onAceptada={alAceptar} onRechazada={alRechazar} onModificacionesSolicitadas={alSolicitarModificaciones} />
           )}
         </Panel>
       </div>
@@ -260,10 +266,16 @@ export default function CotizacionesPage({ user, params }) {
   );
 }
 
+// "$5.000 por hora"
+const textoPrecioUnidad = ({ precio, tipoPrecio }) => `${formatoPrecio.format(precio)} ${tipoPrecio === 'por_hora' ? 'por hora' : 'fijo'}`;
+
 // Cada servicio: arriba la versión del precio (fecha, tipo y precio unitario) y abajo, aparte, el cálculo.
+// Debajo, lo que incluye del inventario (sin costo) y sus unidades extra, cada una con su subtotal.
 // accion se muestra en la misma línea que el título "Servicios cotizados". Con onQuitar, cada servicio
 // tiene la opción de quitarlo; vacio es el texto cuando no queda ningún servicio.
-function DetalleCalculo({ detalles, total, accion, onQuitar, deshabilitado = false, vacio }) {
+// Con onCambiarExtra (al cotizar) se elige cuántas unidades extra llevar de cada objeto que tiene precio
+// extra: opcionesExtra trae esos objetos por servicio y extras, lo escrito en cada campo.
+function DetalleCalculo({ detalles, total, accion, onQuitar, deshabilitado = false, vacio, opcionesExtra, extras, onCambiarExtra }) {
   return (
     <section className="border-t border-stone-200 pt-4" aria-label="Servicios cotizados">
       <div className="mb-2.5 flex items-center justify-between gap-3">
@@ -290,6 +302,46 @@ function DetalleCalculo({ detalles, total, accion, onQuitar, deshabilitado = fal
               <span className="text-stone-600">Subtotal</span>
               <span className="whitespace-nowrap font-medium">{formatoPrecio.format(d.subtotal)}</span>
             </p>
+            {d.incluye?.some((objeto) => objeto.cantidad > 0) && (
+              <small className="mt-1 block text-stone-500">
+                Incluye sin costo: {d.incluye.filter((objeto) => objeto.cantidad > 0).map((objeto) => `${objeto.nombre} × ${objeto.cantidad}${objeto.eliminado ? ' (eliminado del inventario)' : ''}`).join(', ')}
+              </small>
+            )}
+            {onCambiarExtra ? (
+              (opcionesExtra?.get(d.servicioId) ?? []).map((objeto) => {
+                const extra = d.extras?.find((x) => x.inventarioId === objeto.inventarioId);
+                return (
+                  <div key={objeto.inventarioId} className="mt-1.5 flex items-center justify-between gap-3">
+                    <span className="min-w-0 text-stone-600">
+                      {objeto.nombre} extra <small className="text-stone-500">· {textoPrecioUnidad(objeto.precioExtra)}</small>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <input
+                        type="number"
+                        aria-label={`Unidades extra de ${objeto.nombre}`}
+                        className="w-16"
+                        min="0"
+                        step="1"
+                        placeholder="0"
+                        value={extras[`${d.servicioId}-${objeto.inventarioId}`] ?? ''}
+                        onChange={(e) => onCambiarExtra(d.servicioId, objeto.inventarioId, e.target.value)}
+                      />
+                      <span className="w-20 whitespace-nowrap text-right font-medium">{extra ? formatoPrecio.format(extra.subtotal) : '—'}</span>
+                    </span>
+                  </div>
+                );
+              })
+            ) : (
+              (d.extras ?? []).map((extra) => (
+                <p key={extra.objetoVersionId ?? extra.inventarioId} className="mt-1.5 flex justify-between gap-3">
+                  <span className="text-stone-600">
+                    {extra.nombre} extra × {extra.cantidad}{' '}
+                    <small className="text-stone-500">· {textoPrecioUnidad(extra)}{extra.horas !== undefined ? ` · ${extra.horas} h` : ''}</small>
+                  </span>
+                  <span className="whitespace-nowrap font-medium">{formatoPrecio.format(extra.subtotal)}</span>
+                </p>
+              ))
+            )}
           </li>
         ))}
       </ul>
@@ -301,12 +353,14 @@ function DetalleCalculo({ detalles, total, accion, onQuitar, deshabilitado = fal
   );
 }
 
-function DetalleCotizacion({ cotizacion: c, user, onAprobada, onAceptada, onRechazada, onModificacionesSolicitadas }) {
+function DetalleCotizacion({ cotizacion: c, user, onAprobada, onEnviadaCliente, onAceptada, onRechazada, onModificacionesSolicitadas }) {
   const { solicitud } = c;
   // RF-10: Gerencia revisa las cotizaciones que están en su revisión
   const puedeRevisar = esGerencia(user) && c.estado === 'pendiente_revision';
-  // RF-10: Producción y Comercial registra que el cliente aceptó una cotización aprobada
-  const puedeAceptar = esProduccion(user) && c.estado === 'aprobada';
+  // RF-10: Producción y Comercial envía al cliente la cotización aprobada (o la reenvía) y, una vez
+  // enviada, registra si el cliente la acepta o no
+  const puedeEnviar = esProduccion(user) && ['aprobada', 'enviada'].includes(c.estado);
+  const puedeAceptar = esProduccion(user) && c.estado === 'enviada';
   const [procesando, setProcesando] = useState('');
   const [error, setError] = useState('');
   // Formulario de Gerencia para solicitar modificaciones
@@ -386,6 +440,10 @@ function DetalleCotizacion({ cotizacion: c, user, onAprobada, onAceptada, onRech
 
   const aprobar = () => ejecutar('aprobar', cotizacionService.aprobar, onAprobada);
   const aceptar = () => ejecutar('aceptar', cotizacionService.aceptar, onAceptada);
+  const enviarCliente = () => ejecutar('enviar', cotizacionService.enviar, (resultado) => {
+    setProcesando('');
+    onEnviadaCliente(resultado);
+  });
 
   return (
     <>
@@ -401,7 +459,9 @@ function DetalleCotizacion({ cotizacion: c, user, onAprobada, onAceptada, onRech
         ...datosParaRevisar(solicitud),
         ['Registrada', fechaHora(c.createdAt)],
         // quién de Gerencia la revisó por última vez y cuándo
-        ['Revisada por', c.revisadoPor ? `${c.revisadoPor} · ${fechaHora(c.revisadoEn)}` : null]
+        ['Revisada por', c.revisadoPor ? `${c.revisadoPor} · ${fechaHora(c.revisadoEn)}` : null],
+        // última vez que se envió al cliente por correo
+        ['Enviada al cliente', c.enviadaEn ? fechaHora(c.enviadaEn) : null]
       ]} />
       {/* Si se reenvió después de que Gerencia pidió modificaciones, se ve lo que había pedido */}
       {c.motivosModificacion?.length > 0 && (
@@ -452,13 +512,25 @@ function DetalleCotizacion({ cotizacion: c, user, onAprobada, onAceptada, onRech
           </div>
         </section>
       )}
+      {puedeEnviar && c.estado === 'aprobada' && (
+        <div className="mt-5 grid gap-2.5">
+          <Boton onClick={enviarCliente} disabled={Boolean(procesando)}>
+            <span>{procesando === 'enviar' ? 'Enviando…' : 'Enviar al cliente por correo'}</span><span aria-hidden="true">→</span>
+          </Boton>
+          <p className="text-xs text-stone-500">Cuando el cliente responda, registra aquí si la acepta o no.</p>
+        </div>
+      )}
       {puedeAceptar && !rechazando && (
         <div className="mt-5 grid gap-2.5">
+          <p className="text-xs text-stone-500">Registra la respuesta del cliente. Al aceptarla se pueden registrar sus abonos.</p>
           <Boton onClick={aceptar} disabled={Boolean(procesando)}>
             <span>{procesando === 'aceptar' ? 'Aceptando…' : 'Aceptar cotización'}</span><span aria-hidden="true">→</span>
           </Boton>
           <Boton variante="secundario" disabled={Boolean(procesando)} onClick={() => setRechazando(true)}>
             Rechazar cotización
+          </Boton>
+          <Boton variante="enlace" className="justify-self-start" disabled={Boolean(procesando)} onClick={enviarCliente}>
+            {procesando === 'enviar' ? 'Reenviando…' : 'Reenviar al cliente'}
           </Boton>
         </div>
       )}
@@ -519,8 +591,33 @@ function CotizarSolicitud({ solicitud: s, catalogo, errorCatalogo, onEnviada }) 
   const [calculo, setCalculo] = useState(null);
   const [calculando, setCalculando] = useState(false);
   const [error, setError] = useState('');
+  // Si el error del cálculo es de las unidades extra se mantiene el cálculo anterior a la vista, para
+  // poder corregir los campos, pero no se puede enviar hasta que el cálculo vuelva a resultar
+  const [errorEnExtras, setErrorEnExtras] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const enCalculo = editando ? borrador : servicios;
+  // Unidades extra escritas en cada campo: { 'servicioId-inventarioId': '3' }. Si Gerencia pidió
+  // modificaciones se parte de las que tenía la cotización
+  const [extras, setExtras] = useState(() => Object.fromEntries((modificacion?.extras ?? [])
+    .map(({ servicioId, inventarioId, cantidad }) => [`${servicioId}-${inventarioId}`, String(cantidad)])));
+  // Objetos con precio extra de cada servicio del catálogo
+  const opcionesExtra = useMemo(() => new Map(catalogo.map((servicio) => [
+    servicio.id,
+    (servicio.incluye ?? []).filter((objeto) => objeto.precioExtra && !objeto.eliminado)
+  ])), [catalogo]);
+  // Lo que se manda al calcular: solo los campos con más de 0 y de servicios que están en el cálculo.
+  // Se pasa como texto para que el cálculo se repita solo cuando cambia de verdad
+  const claveExtras = JSON.stringify(Object.entries(extras)
+    .filter(([, cantidad]) => Number(cantidad) > 0)
+    .map(([clave, cantidad]) => {
+      const [servicioId, inventarioId] = clave.split('-').map(Number);
+      return { servicioId, inventarioId, cantidad: Number(cantidad) };
+    })
+    .filter((extra) => enCalculo.includes(extra.servicioId)));
+
+  function cambiarExtra(servicioId, inventarioId, valor) {
+    setExtras((actuales) => ({ ...actuales, [`${servicioId}-${inventarioId}`]: valor }));
+  }
 
   // Cada cambio en los servicios vuelve a calcular (con los precios vigentes)
   useEffect(() => {
@@ -531,12 +628,19 @@ function CotizarSolicitud({ solicitud: s, catalogo, errorCatalogo, onEnviada }) 
     let vigente = true;
     setCalculando(true);
     setError('');
-    cotizacionService.calcular({ solicitudId: s.id, servicios: enCalculo })
+    setErrorEnExtras(false);
+    cotizacionService.calcular({ solicitudId: s.id, servicios: enCalculo, extras: JSON.parse(claveExtras) })
       .then((resultado) => { if (vigente) setCalculo(resultado); })
-      .catch((e) => { if (vigente) { setCalculo(null); setError(e.message); } })
+      .catch((e) => {
+        if (!vigente) return;
+        const enExtras = Boolean(e.data?.errores?.extras);
+        if (!enExtras) setCalculo(null);
+        setErrorEnExtras(enExtras);
+        setError(e.data?.errores?.extras || e.message);
+      })
       .finally(() => { if (vigente) setCalculando(false); });
     return () => { vigente = false; };
-  }, [s.id, enCalculo]);
+  }, [s.id, enCalculo, claveExtras]);
 
   const ocupado = calculando || enviando;
   // Mientras llega el cálculo nuevo, no se muestran los servicios recién quitados
@@ -590,7 +694,7 @@ function CotizarSolicitud({ solicitud: s, catalogo, errorCatalogo, onEnviada }) 
     setEnviando(true);
     setError('');
     try {
-      onEnviada(await cotizacionService.crear({ solicitudId: s.id, servicios }));
+      onEnviada(await cotizacionService.crear({ solicitudId: s.id, servicios, extras: JSON.parse(claveExtras) }));
     } catch (e) {
       setError(e.message);
       setEnviando(false);
@@ -636,6 +740,9 @@ function CotizarSolicitud({ solicitud: s, catalogo, errorCatalogo, onEnviada }) 
           onQuitar={editando ? quitar : undefined}
           deshabilitado={calculando}
           vacio="Agrega al menos un servicio."
+          opcionesExtra={opcionesExtra}
+          extras={extras}
+          onCambiarExtra={cambiarExtra}
         />
       ) : !servicios.length ? (
         <Vacio>La solicitud no tiene servicios disponibles para cotizar.</Vacio>
@@ -663,7 +770,7 @@ function CotizarSolicitud({ solicitud: s, catalogo, errorCatalogo, onEnviada }) 
       {error && <Aviso tipo="error" className="mt-3.5">{error}</Aviso>}
 
       <div className="mt-5">
-        <Boton className="w-full" onClick={enviar} disabled={editando || !calculo || !servicios.length || ocupado}>
+        <Boton className="w-full" onClick={enviar} disabled={editando || !calculo || errorEnExtras || !servicios.length || ocupado}>
           <span>{enviando ? 'Enviando…' : 'Enviar a revisión de Gerencia'}</span><span aria-hidden="true">→</span>
         </Boton>
       </div>

@@ -64,6 +64,14 @@ export async function obtener(req, res, next) {
   }
 }
 
+export async function enviar(req, res, next) {
+  try {
+    res.json(await cotizacionService.enviar(req.params.id));
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function crear(req, res, next) {
   try {
     res.status(201).json(await cotizacionService.crear(req.body));

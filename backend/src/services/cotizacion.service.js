@@ -1,8 +1,9 @@
 import { prisma } from '../config/prisma.js';
 import { fechaActual } from '../utils/fecha.js';
-import { INCLUIR_SERVICIO } from './servicio.service.js';
+import { INCLUIR_CON_INVENTARIO, INCLUIR_OBJETOS, aObjeto, nombreObjeto } from './servicio.service.js';
 import * as solicitudService from './solicitud.service.js';
 import { textoFecha, textoHora } from './solicitud.service.js';
+import { avisarCotizacion } from './avisoCliente.service.js';
 
 // Con estos estados la cotización terminó sin concretarse y se puede cotizar de nuevo la solicitud
 const ESTADOS_CERRADOS = ['rechazada', 'sin_respuesta'];
@@ -12,7 +13,11 @@ const TIPO_PRECIO_TEXTO = { fijo: 'fijo', por_hora: 'por hora' };
 
 // "Se modificó el precio vigente del servicio Sonido ($50.000 → $60.000)."
 // Si también cambió el tipo de cobro, se indica junto a cada precio: ($50.000 fijo → $15.000 por hora).
+// Si el precio del servicio no cambió, la versión nueva cambió lo que incluye o sus precios extra.
 export function textoCambioDePrecio(nombre, anterior, nueva) {
+  if (anterior.precio === nueva.precio && anterior.tipoPrecio === nueva.tipoPrecio) {
+    return `Se actualizó lo que incluye o los precios extra del servicio ${nombre}.`;
+  }
   const cambiaTipo = anterior.tipoPrecio !== nueva.tipoPrecio;
   const precio = (version) => `${formatoPrecio.format(version.precio)}${cambiaTipo ? ` ${TIPO_PRECIO_TEXTO[version.tipoPrecio]}` : ''}`;
   return `Se modificó el precio vigente del servicio ${nombre} (${precio(anterior)} → ${precio(nueva)}).`;
@@ -22,6 +27,8 @@ export const INCLUIR_COTIZACION = {
   solicitud: {
     select: {
       id: true,
+      codigo: true,
+      estado: true,
       tipoEvento: true,
       fecha: true,
       horaInicio: true,
@@ -35,7 +42,15 @@ export const INCLUIR_COTIZACION = {
     }
   },
   detalles: {
-    include: { servicio: { select: { id: true, nombre: true } }, versionServicio: true },
+    include: {
+      servicio: { select: { id: true, nombre: true } },
+      // la versión cotizada, con lo que incluía
+      versionServicio: { include: { objetos: INCLUIR_OBJETOS } },
+      extras: {
+        include: { objetoVersion: { include: { inventario: { select: { nombre: true } } } } },
+        orderBy: { id: 'asc' }
+      }
+    },
     orderBy: { id: 'asc' }
   }
 };
@@ -50,9 +65,27 @@ export function horasDelEvento(horaInicio, horaFin) {
   return Math.floor(minutos / 60) + (minutos % 60 >= 30 ? 1 : 0);
 }
 
-// Una línea del detalle: fijo = precio; por hora = precio × horas del evento
-function lineaDetalle(servicio, version, horasEvento) {
-  const porHora = version.tipoPrecio === 'por_hora';
+// Fijo = precio; por hora = precio × horas del evento
+const cobro = ({ tipoPrecio, precio }, horasEvento) => (tipoPrecio === 'por_hora' ? precio * horasEvento : precio);
+
+// Una unidad extra se cobra igual que un servicio, por cada unidad, con el precio extra del objeto en la versión
+function lineaExtra(objetoVersion, nombre, cantidad, horasEvento) {
+  const { id, inventarioId, tipoPrecioExtra: tipoPrecio, precioExtra: precio } = objetoVersion;
+  return {
+    objetoVersionId: id,
+    inventarioId,
+    nombre,
+    cantidad,
+    tipoPrecio,
+    precio,
+    ...(tipoPrecio === 'por_hora' && { horas: horasEvento }),
+    subtotal: cobro({ tipoPrecio, precio }, horasEvento) * cantidad
+  };
+}
+
+// Una línea del detalle: el servicio, los objetos que incluye (sin costo) y sus unidades extra.
+// subtotal es solo el del servicio; cada extra trae el suyo
+function lineaDetalle(servicio, version, horasEvento, extras = []) {
   return {
     servicioId: servicio.id,
     nombre: servicio.nombre,
@@ -61,10 +94,18 @@ function lineaDetalle(servicio, version, horasEvento) {
     precio: version.precio,
     // desde cuándo rige ese precio (AAAA-MM-DD)
     vigenciaDesde: textoFecha(version.vigenciaDesde),
-    ...(porHora && { horas: horasEvento }),
-    subtotal: porHora ? version.precio * horasEvento : version.precio
+    ...(version.tipoPrecio === 'por_hora' && { horas: horasEvento }),
+    subtotal: cobro(version, horasEvento),
+    // lo que incluye esa versión del servicio, sin costo
+    incluye: version.objetos.map(aObjeto),
+    extras
   };
 }
+
+const totalDe = (detalles) => detalles.reduce(
+  (total, detalle) => total + detalle.subtotal + detalle.extras.reduce((suma, extra) => suma + extra.subtotal, 0),
+  0
+);
 
 // Solo se cotizan solicitudes registradas, con la fecha habilitada y que aún no son eventos confirmados
 function asegurarSolicitudCotizable(solicitud) {
@@ -111,6 +152,7 @@ export async function listarPorCotizar() {
           detalles: {
             select: {
               versionServicio: { select: { id: true, precio: true, tipoPrecio: true } },
+              extras: { select: { cantidad: true, objetoVersion: { select: { inventarioId: true } } } },
               servicio: {
                 select: {
                   id: true,
@@ -141,6 +183,10 @@ export async function listarPorCotizar() {
         revisadoPor: conModificaciones.revisadoPor,
         revisadoEn: conModificaciones.revisadoEn,
         servicios: conModificaciones.detalles.map(({ servicio: { id, nombre } }) => ({ id, nombre })),
+        // unidades extra que tenía, para partir de ellas al corregirla (sin las de objetos eliminados del inventario)
+        extras: conModificaciones.detalles.flatMap(({ servicio, extras }) => extras
+          .filter(({ objetoVersion }) => objetoVersion.inventarioId)
+          .map(({ cantidad, objetoVersion }) => ({ servicioId: servicio.id, inventarioId: objetoVersion.inventarioId, cantidad }))),
         cambiosDePrecio: conModificaciones.detalles
           .filter(({ servicio, versionServicio }) => servicio.versiones[0] && servicio.versiones[0].id !== versionServicio.id)
           .map(({ servicio, versionServicio }) => textoCambioDePrecio(servicio.nombre, versionServicio, servicio.versiones[0]))
@@ -151,7 +197,7 @@ export async function listarPorCotizar() {
 
 // Servicios en el mismo orden pedido; todos deben existir, estar activos y tener precio vigente
 async function obtenerServiciosCotizables(ids) {
-  const servicios = await prisma.servicio.findMany({ where: { id: { in: ids } }, include: INCLUIR_SERVICIO });
+  const servicios = await prisma.servicio.findMany({ where: { id: { in: ids } }, include: INCLUIR_CON_INVENTARIO });
   const porId = new Map(servicios.map((servicio) => [servicio.id, servicio]));
 
   const inexistentes = ids.filter((id) => !porId.has(id));
@@ -173,9 +219,45 @@ async function obtenerServiciosCotizables(ids) {
   return ids.map((id) => porId.get(id));
 }
 
+// Unidades extra de cada servicio, con el precio extra de su versión vigente. Cada extra tiene que ser
+// de un servicio cotizado y de un objeto que ese servicio incluye y que tiene precio extra. Entre lo que
+// incluyen los servicios y los extras, de cada objeto no se pueden pedir más unidades que su stock
+// (es solo un tope: la disponibilidad para la fecha se revisa al reservar). Los objetos eliminados del
+// inventario no tienen stock que revisar ni se pueden pedir como extra
+function armarExtras(servicios, extras, horasEvento) {
+  const error = (texto) => Object.assign(new Error('Revisa los datos de la cotización.'), {
+    status: 400, detalles: { errores: { extras: texto } }
+  });
+  const porServicio = new Map(servicios.map((servicio) => [servicio.id, []]));
+  const necesarios = new Map();
+  const sumar = (inventarioId, inventario, cantidad) => {
+    const actual = necesarios.get(inventarioId) ?? { inventario, cantidad: 0 };
+    necesarios.set(inventarioId, { inventario, cantidad: actual.cantidad + cantidad });
+  };
+
+  for (const servicio of servicios) {
+    for (const { inventarioId, cantidad, inventario } of servicio.versiones[0].objetos) {
+      if (inventarioId) sumar(inventarioId, inventario, cantidad);
+    }
+  }
+  for (const { servicioId, inventarioId, cantidad } of extras) {
+    const servicio = servicios.find((s) => s.id === servicioId);
+    if (!servicio) throw error('Los extras tienen que ser de un servicio de la cotización.');
+    const objeto = servicio.versiones[0].objetos.find((o) => o.inventarioId && o.inventarioId === inventarioId);
+    if (!objeto?.tipoPrecioExtra) throw error(`El servicio «${servicio.nombre}» no permite agregar extras de ese objeto.`);
+    porServicio.get(servicioId).push(lineaExtra(objeto, nombreObjeto(objeto), cantidad, horasEvento));
+    sumar(inventarioId, objeto.inventario, cantidad);
+  }
+
+  for (const { inventario, cantidad } of necesarios.values()) {
+    if (cantidad > inventario.stock) throw error(`De «${inventario.nombre}» se necesitan ${cantidad} y hay ${inventario.stock} en stock.`);
+  }
+  return porServicio;
+}
+
 // Detalle y total de la cotización con los precios vigentes del catálogo. No guarda nada.
 // Sin lista de servicios se usan los que tiene la solicitud (RF-02), pero con su precio vigente.
-export async function calcular({ solicitudId, servicios: servicioIds }) {
+export async function calcular({ solicitudId, servicios: servicioIds, extras = [] }) {
   const solicitud = await solicitudService.obtenerPorId(solicitudId);
   asegurarSolicitudCotizable(solicitud);
 
@@ -189,7 +271,8 @@ export async function calcular({ solicitudId, servicios: servicioIds }) {
 
   const horasEvento = horasDelEvento(solicitud.horaInicio, solicitud.horaFin);
   const servicios = await obtenerServiciosCotizables(ids);
-  const detalles = servicios.map((servicio) => lineaDetalle(servicio, servicio.versiones[0], horasEvento));
+  const extrasDe = armarExtras(servicios, extras, horasEvento);
+  const detalles = servicios.map((servicio) => lineaDetalle(servicio, servicio.versiones[0], horasEvento, extrasDe.get(servicio.id)));
 
   return {
     solicitud: {
@@ -202,7 +285,7 @@ export async function calcular({ solicitudId, servicios: servicioIds }) {
       horasEvento
     },
     detalles,
-    total: detalles.reduce((total, detalle) => total + detalle.subtotal, 0)
+    total: totalDe(detalles)
   };
 }
 
@@ -220,6 +303,9 @@ export function aRespuesta(cotizacion) {
     ...datos,
     solicitud: {
       id: solicitud.id,
+      codigo: solicitud.codigo,
+      // estado de la solicitud: con "confirmado" el evento ya está confirmado (RF-09)
+      estado: solicitud.estado,
       clienteId: solicitud.cliente.id,
       cliente: solicitud.cliente.nombre,
       tipoEvento: solicitud.tipoEvento,
@@ -232,15 +318,20 @@ export function aRespuesta(cotizacion) {
       espacio: solicitud.espacio,
       requerimientosTecnicos: solicitud.requerimientosTecnicos
     },
-    detalles: detalles.map(({ servicio, versionServicio }) => lineaDetalle(servicio, versionServicio, horasEvento)),
+    detalles: detalles.map(({ servicio, versionServicio, extras }) => lineaDetalle(
+      servicio,
+      versionServicio,
+      horasEvento,
+      extras.map(({ objetoVersion, cantidad }) => lineaExtra(objetoVersion, nombreObjeto(objetoVersion), cantidad, horasEvento))
+    )),
     // día en que el cliente la aceptó (AAAA-MM-DD), o null
     aceptadaEn: textoFecha(aceptadaEn)
   };
 }
 
-export async function listar({ estado, solicitudId } = {}) {
+export async function listar({ estados, solicitudId } = {}) {
   const cotizaciones = await prisma.cotizacion.findMany({
-    where: { estado, solicitudId },
+    where: { estado: estados ? { in: estados } : undefined, solicitudId },
     include: INCLUIR_COTIZACION,
     orderBy: { createdAt: 'desc' }
   });
@@ -276,7 +367,8 @@ export function aprobar(id, usuario) {
 // RF-06 y RF-10: cuando Gerencia aprueba un precio nuevo de un servicio, las cotizaciones en revisión o
 // aprobadas que lo incluyen vuelven a Producción y Comercial ("modificaciones solicitadas", motivo
 // "precio desactualizado") con un comentario automático; al reenviarlas se recalculan con los precios
-// vigentes. Las aceptadas, rechazadas o sin respuesta no se tocan, y las que ya tenían modificaciones
+// vigentes. Las enviadas al cliente, aceptadas, rechazadas o sin respuesta no se tocan (el cliente ya tiene
+// la oferta con ese precio), y las que ya tenían modificaciones
 // solicitadas tampoco (ven el cambio en `cambiosDePrecio`). Se llama dentro de la transacción que aprueba
 // el precio y devuelve cuántas cotizaciones volvieron a Producción y Comercial.
 export async function devolverPorCambioDePrecio(transaction, { servicioId, nombre, anterior, nueva, usuario }) {
@@ -304,21 +396,21 @@ export function solicitarModificaciones(id, { motivos, comentario }, usuario) {
   );
 }
 
-// RF-10: Producción y Comercial registra que el cliente no aceptó una cotización aprobada, con los motivos
+// RF-10: Producción y Comercial registra que el cliente no aceptó una cotización que se le envió, con los motivos
 // y un detalle opcional. Con "no_respondio" queda "sin respuesta"; con los demás, "rechazada". En ambos casos
 // la solicitud vuelve a "Cotización pendiente" y la fecha sigue disponible.
 export function rechazar(id, { motivos, detalle }) {
   const estado = motivos.includes('no_respondio') ? 'sin_respuesta' : 'rechazada';
-  return cambiarEstado(id, 'aprobada', estado, 'Solo se pueden rechazar cotizaciones aprobadas por Gerencia.', {
+  return cambiarEstado(id, 'enviada', estado, 'Solo se puede registrar la respuesta de cotizaciones enviadas al cliente.', {
     motivosRechazo: motivos,
     detalleRechazo: detalle
   });
 }
 
-// RF-10: Producción y Comercial registra que el cliente aceptó una cotización aprobada por Gerencia.
+// RF-10: Producción y Comercial registra que el cliente aceptó la cotización que se le envió.
 // Se guarda el día de la aceptación: los abonos no pueden tener una fecha anterior.
 export function aceptar(id) {
-  return cambiarEstado(id, 'aprobada', 'aceptada', 'Solo se pueden aceptar cotizaciones aprobadas por Gerencia.', {
+  return cambiarEstado(id, 'enviada', 'aceptada', 'Solo se puede registrar la respuesta de cotizaciones enviadas al cliente.', {
     aceptadaEn: fechaActual()
   });
 }
@@ -333,7 +425,11 @@ export async function crear(datos) {
     total: calculo.total,
     horasEvento: calculo.solicitud.horasEvento,
     detalles: {
-      create: calculo.detalles.map(({ servicioId, versionServicioId }) => ({ servicioId, versionServicioId }))
+      create: calculo.detalles.map(({ servicioId, versionServicioId, extras }) => ({
+        servicioId,
+        versionServicioId,
+        extras: { create: extras.map(({ objetoVersionId, cantidad }) => ({ objetoVersionId, cantidad })) }
+      }))
     }
   };
 
@@ -365,4 +461,51 @@ export async function crear(datos) {
   });
 
   return aRespuesta(guardada);
+}
+
+// El pago final se hace a más tardar dos semanas antes del evento (RF-08)
+const DIAS_PAGO_FINAL = 14;
+export function fechaPagoFinal(fechaEvento) {
+  const limite = new Date(fechaEvento);
+  limite.setUTCDate(limite.getUTCDate() - DIAS_PAGO_FINAL);
+  return limite;
+}
+
+// RF-10: Producción y Comercial envía al cliente por correo una cotización aprobada por Gerencia (o la
+// reenvía). Queda "enviada" y se guarda cuándo; desde ahí se registra si el cliente la acepta o no.
+// Primero se envía el correo: si no sale, la cotización no cambia
+export async function enviar(id) {
+  const cotizacion = await prisma.cotizacion.findUnique({ where: { id }, include: INCLUIR_COTIZACION });
+  if (!cotizacion) throw Object.assign(new Error('Cotización no encontrada.'), { status: 404 });
+  if (!['aprobada', 'enviada'].includes(cotizacion.estado)) {
+    throw Object.assign(new Error('Solo se pueden enviar cotizaciones aprobadas por Gerencia.'), { status: 409 });
+  }
+  const cliente = await prisma.cliente.findUnique({ where: { id: cotizacion.solicitud.cliente.id }, select: { correo: true } });
+  if (!cliente?.correo) throw Object.assign(new Error('El cliente no tiene un correo registrado.'), { status: 409 });
+
+  const { solicitud, detalles, total } = aRespuesta(cotizacion);
+  // El abono inicial es la mitad del total, redondeada hacia arriba (con eso se llega al 50%)
+  const abonoInicial = Math.ceil(total / 2);
+  const enviado = await avisarCotizacion({
+    clienteId: solicitud.clienteId,
+    codigo: solicitud.codigo,
+    evento: { tipoEvento: solicitud.tipoEvento, fecha: solicitud.fecha },
+    // Con guion y no "a": Gmail lee la "a" como "a.m." y convierte mal el horario en enlace
+    horario: solicitud.horaInicio && solicitud.horaFin ? `${solicitud.horaInicio} – ${solicitud.horaFin}` : null,
+    lugar: solicitud.espacio?.nombre ?? solicitud.lugar,
+    detalles,
+    total,
+    abonoInicial,
+    pagoFinal: total - abonoInicial,
+    fechaLimite: textoFecha(fechaPagoFinal(cotizacion.solicitud.fecha))
+  });
+  if (!enviado) {
+    throw Object.assign(new Error('No se pudo enviar la cotización. Inténtalo de nuevo; si sigue fallando, avisa al administrador.'), { status: 503 });
+  }
+
+  await prisma.cotizacion.updateMany({
+    where: { id, estado: { in: ['aprobada', 'enviada'] } },
+    data: { estado: 'enviada', enviadaEn: new Date() }
+  });
+  return { cotizacion: await obtenerPorId(id), correo: cliente.correo };
 }

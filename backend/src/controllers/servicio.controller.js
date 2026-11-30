@@ -33,3 +33,19 @@ export async function actualizar(req, res, next) {
     next(error);
   }
 }
+
+export async function desactivar(req, res, next) {
+  try {
+    res.json(await servicioService.cambiarEstado(req.params.id, false));
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function activar(req, res, next) {
+  try {
+    res.json(await servicioService.cambiarEstado(req.params.id, true));
+  } catch (error) {
+    next(error);
+  }
+}
