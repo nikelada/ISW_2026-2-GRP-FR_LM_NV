@@ -74,6 +74,17 @@ function agruparReservasInventario(reservas = []) {
   return [...grupos.values()];
 }
 
+function agruparReservasEspacio(reservas = []) {
+  const grupos = new Map();
+  for (const reserva of reservas) {
+    if (reserva.recurso.tipo !== 'espacio') continue;
+    if (!grupos.has(reserva.recursoId)) {
+      grupos.set(reserva.recursoId, reserva);
+    }
+  }
+  return [...grupos.values()];
+}
+
 export default function OperacionesPage({ user }) {
   const esAdmin = user?.role === 'admin';
   const puedeAprobar = ['manager', 'admin'].includes(user?.role);
@@ -83,7 +94,6 @@ export default function OperacionesPage({ user }) {
     useCallback(() => eventoId ? operacionesService.obtenerOperacion(eventoId) : Promise.resolve(null), [eventoId]),
     null
   );
-  const [tareaForm, setTareaForm] = useState({ titulo: '', descripcion: '', responsablesIds: [] });
   const [pagoForm, setPagoForm] = useState({ concepto: '', monto: '' });
   const [encuesta, setEncuesta] = useState({ encuestaConforme: '', encuestaComentario: '' });
   const [aviso, setAviso] = useState(null);
@@ -132,13 +142,14 @@ export default function OperacionesPage({ user }) {
     </option>
   ));
   const objetosAgrupados = agruparReservasInventario(evento?.reservasInventario);
+  const espaciosAgrupados = agruparReservasEspacio(evento?.reservasRecursos);
 
   return (
     <>
       <EncabezadoPagina
         antetitulo="Cierre de eventos"
         titulo="Operaciones"
-        descripcion="Controla devoluciones, tareas, pagos y aprobación de cierre de eventos confirmados."
+        descripcion="Controla devoluciones, seguimiento de tareas, pagos y aprobación de cierre de eventos confirmados."
       />
       {aviso && <Aviso tipo={aviso.tipo} className="mb-4"><p>{aviso.texto}</p></Aviso>}
       {eventosFetch.error && <Aviso tipo="error" className="mb-4">{eventosFetch.error}</Aviso>}
@@ -148,10 +159,7 @@ export default function OperacionesPage({ user }) {
           <select
             aria-label="Evento confirmado"
             value={eventoId}
-            onChange={(e) => {
-              setEventoId(e.target.value);
-              setTareaForm({ ...tareaForm, responsablesIds: [] });
-            }}
+            onChange={(e) => setEventoId(e.target.value)}
           >
             <option value="">Seleccionar evento</option>
             {opcionesEvento}
@@ -173,21 +181,25 @@ export default function OperacionesPage({ user }) {
               <span className="rounded-full bg-stone-100 px-3 py-1 text-sm font-semibold">{etiqueta(evento.cierre?.estado || 'sin iniciar cierre')}</span>
             </div>
 
-            <ListaEstado
-              titulo="Espacios reservados"
-              elementos={evento.reservasRecursos.filter((reserva) => reserva.recurso.tipo === 'espacio')}
-              textoVacio="Este evento no tiene espacios reservados."
-            />
-            {evento.reservasRecursos.some((reserva) => reserva.recurso.tipo === 'espacio' && !reserva.devueltoEn) && (
+            <section className="grid gap-2">
+              <h3 className="font-bold">Espacios reservados</h3>
+              {espaciosAgrupados.length === 0 ? (
+                <p className="text-sm text-stone-500">Este evento no tiene espacios reservados.</p>
+              ) : (
               <ul className="mt-2 grid gap-2">
-                {evento.reservasRecursos.filter((reserva) => reserva.recurso.tipo === 'espacio' && !reserva.devueltoEn).map((reserva) => (
+                {espaciosAgrupados.map((reserva) => (
                   <li key={reserva.id} className="flex items-center justify-between rounded border border-stone-200 p-3 text-sm">
                     <span>{reserva.recurso.nombre} · {reserva.recurso.ubicacion || 'Ubicación no registrada'}</span>
-                    {esAdmin && !cerrado && <Boton variante="secundario" disabled={ocupado} onClick={() => ejecutar(() => operacionesService.devolverRecurso(reserva.id), 'Devolución registrada.')}>Marcar devuelto</Boton>}
+                    {reserva.devueltoEn
+                      ? <span className="font-semibold text-stone-500">Devuelto</span>
+                      : esAdmin && !cerrado
+                        ? <Boton variante="secundario" disabled={ocupado} onClick={() => ejecutar(() => operacionesService.devolverRecurso(reserva.id), 'Devolución registrada.')}>Marcar devuelto</Boton>
+                        : <span className="font-semibold text-amber-800">Pendiente de devolución</span>}
                   </li>
                 ))}
               </ul>
-            )}
+              )}
+            </section>
             <section className="mt-4 grid gap-2">
               <h3 className="font-bold">Objetos reservados desde Inventario</h3>
               {objetosAgrupados.length === 0 ? (
@@ -225,48 +237,8 @@ export default function OperacionesPage({ user }) {
             </section>
 
             <section className="mt-6 grid gap-3 border-t border-stone-200 pt-5">
-              <h3 className="font-bold">Tareas del evento</h3>
-              <p className="text-sm text-stone-600">Indica quiénes realizarán cada tarea y confirma cuando el trabajo esté terminado.</p>
-              {esAdmin && !cerrado && (
-                <form className="grid max-w-2xl gap-3" onSubmit={async (e) => {
-                    e.preventDefault();
-                    const guardada = await ejecutar(() => operacionesService.crearTarea(evento.id, {
-                      ...tareaForm,
-                      responsablesIds: tareaForm.responsablesIds.map(Number)
-                    }), 'Tarea asignada al personal seleccionado.');
-                    if (guardada) setTareaForm({ titulo: '', descripcion: '', responsablesIds: [] });
-                  }}>
-                  <Campo etiqueta="Nueva tarea"><input required maxLength={150} value={tareaForm.titulo} onChange={(e) => setTareaForm({ ...tareaForm, titulo: e.target.value })} /></Campo>
-                  <Campo etiqueta="Descripción"><input maxLength={2000} value={tareaForm.descripcion} onChange={(e) => setTareaForm({ ...tareaForm, descripcion: e.target.value })} /></Campo>
-                  {evento.personalAsignado.length === 0 ? (
-                    <p className="text-sm text-amber-800">Primero asigna personal a este evento desde la sección Personal.</p>
-                  ) : (
-                    <Campo etiqueta="Empleados responsables">
-                      <select
-                        multiple
-                        required
-                        size={Math.min(Math.max(evento.personalAsignado.length, 2), 5)}
-                        value={tareaForm.responsablesIds}
-                        onChange={(e) => setTareaForm({
-                          ...tareaForm,
-                          responsablesIds: [...e.target.selectedOptions].map((opcion) => opcion.value)
-                        })}
-                        aria-label="Empleados responsables de la tarea"
-                      >
-                        {evento.personalAsignado.map((asignacion) => (
-                          <option key={asignacion.id} value={asignacion.id}>
-                            {asignacion.personal.nombre}{asignacion.funcion ? ` · ${asignacion.funcion}` : ''}
-                          </option>
-                        ))}
-                      </select>
-                      <span className="font-normal">Mantén Ctrl (Windows) o Cmd (Mac) para elegir a varias personas.</span>
-                    </Campo>
-                  )}
-                  <Boton type="submit" disabled={ocupado || !evento.personalAsignado.length || !tareaForm.responsablesIds.length}>Agregar tarea</Boton>
-                </form>
-              )}
               <ListaEstado
-                titulo="Seguimiento del trabajo"
+                titulo="Tareas y seguimiento del trabajo"
                 elementos={evento.tareas}
                 campoEstado="estado"
                 puedeCambiar={esAdmin && !cerrado}

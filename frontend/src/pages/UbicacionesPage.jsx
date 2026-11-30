@@ -13,6 +13,17 @@ const RECURSO_VACIO = { nombre: '', tipo: 'espacio', ubicacion: '', estado: 'dis
 const ESTADOS_RECURSO = ['disponible', 'en_uso', 'mantencion', 'fuera_servicio'];
 const etiqueta = (texto = '') => texto.replaceAll('_', ' ');
 
+function agruparReservasEspacio(reservas = []) {
+  const grupos = new Map();
+  for (const reserva of reservas) {
+    if (reserva.recurso.tipo !== 'espacio') continue;
+    if (!grupos.has(reserva.recursoId)) {
+      grupos.set(reserva.recursoId, reserva);
+    }
+  }
+  return [...grupos.values()];
+}
+
 export default function UbicacionesPage() {
   const recursosFetch = useFetch(useCallback(() => ubicacionesService.listarRecursos(), []));
   const eventosFetch = useFetch(useCallback(() => operacionesService.listarEventos(), []));
@@ -206,9 +217,9 @@ export default function UbicacionesPage() {
                     <Boton type="submit" disabled={ocupado}>Consultar disponibilidad</Boton>
                   </form>
                 )}
-              {evento.reservasRecursos.filter((reserva) => reserva.recurso.tipo === 'espacio').length > 0 && (
+              {agruparReservasEspacio(evento.reservasRecursos).length > 0 && (
                 <ul className="mb-4 grid gap-2">
-                  {evento.reservasRecursos.filter((reserva) => reserva.recurso.tipo === 'espacio').map((reserva) => (
+                  {agruparReservasEspacio(evento.reservasRecursos).map((reserva) => (
                     <li key={reserva.id} className="rounded border border-stone-200 p-3 text-sm">
                       <strong>{reserva.recurso.nombre}</strong> · {reserva.recurso.ubicacion || 'Ubicación no registrada'}
                       <span className="block text-stone-500">{reserva.devueltoEn ? 'Devuelto' : 'Reservado para este evento'}</span>
@@ -218,8 +229,7 @@ export default function UbicacionesPage() {
               )}
               {disponibilidad.length > 0 && (
                 <ul className="grid gap-2">
-                  {disponibilidad.map((recurso) => {
-                    const yaReservado = idsReservados.has(recurso.id);
+                  {disponibilidad.filter((recurso) => !idsReservados.has(recurso.id)).map((recurso) => {
                     return (
                       <li key={recurso.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-stone-200 p-3 text-sm">
                         <span>
@@ -227,10 +237,8 @@ export default function UbicacionesPage() {
                           <span className="block text-stone-500">{recurso.ubicacion || 'Ubicación no registrada'}</span>
                           {recurso.motivo && <span className="block text-amber-800">{recurso.motivo}</span>}
                         </span>
-                        {yaReservado
-                          ? <span className="font-semibold text-teal-800">Ya reservado para este evento</span>
-                          : <span className={recurso.disponible ? 'font-semibold text-teal-800' : 'font-semibold text-stone-500'}>{recurso.disponible ? 'Disponible' : 'No disponible'}</span>}
-                        {recurso.disponible && !yaReservado && !cerrado && (
+                        <span className={recurso.disponible ? 'font-semibold text-teal-800' : 'font-semibold text-stone-500'}>{recurso.disponible ? 'Disponible' : 'No disponible'}</span>
+                        {recurso.disponible && !cerrado && (
                           <Boton disabled={ocupado} onClick={() => reservar(recurso.id)}>Reservar</Boton>
                         )}
                       </li>

@@ -27,6 +27,7 @@ export default function PersonalPage({ user }) {
     correo: '',
     funcion: ''
   });
+  const [tareaForm, setTareaForm] = useState({ titulo: '', descripcion: '', responsablesIds: [] });
   const [aviso, setAviso] = useState(null);
   const [ocupado, setOcupado] = useState(false);
 
@@ -44,8 +45,10 @@ export default function PersonalPage({ user }) {
       await accion();
       setAviso({ tipo: 'success', texto: mensaje });
       await Promise.all([eventoFetch.recargar(), contactosFetch.recargar()]);
+      return true;
     } catch (error) {
       setAviso({ tipo: 'error', texto: error.message });
+      return false;
     } finally {
       setOcupado(false);
     }
@@ -64,7 +67,10 @@ export default function PersonalPage({ user }) {
 
       <Panel className="mb-4">
         <Campo etiqueta="Evento confirmado">
-          <select aria-label="Evento confirmado" value={eventoId} onChange={(e) => setEventoId(e.target.value)}>
+          <select aria-label="Evento confirmado" value={eventoId} onChange={(e) => {
+            setEventoId(e.target.value);
+            setTareaForm((actual) => ({ ...actual, responsablesIds: [] }));
+          }}>
             <option value="">Seleccionar evento</option>
             {eventosFetch.datos.map((item) => (
               <option key={item.id} value={item.id}>
@@ -206,6 +212,55 @@ export default function PersonalPage({ user }) {
               )}
             </section>
           </div>
+
+          {esAdmin && !cerrado && (
+            <section className="mt-6 grid gap-3 border-t border-stone-200 pt-5">
+              <h3 className="font-bold">Asignar tareas al personal</h3>
+              <p className="text-sm text-stone-600">Crea tareas para este evento y asigna uno o más integrantes del equipo.</p>
+              <form className="grid max-w-2xl gap-3" onSubmit={async (e) => {
+                e.preventDefault();
+                const guardada = await ejecutar(() => operacionesService.crearTarea(evento.id, {
+                  ...tareaForm,
+                  responsablesIds: tareaForm.responsablesIds.map(Number)
+                }), 'Tarea asignada al personal seleccionado.');
+                if (guardada) setTareaForm({ titulo: '', descripcion: '', responsablesIds: [] });
+              }}>
+                <Campo etiqueta="Nueva tarea">
+                  <input required maxLength={150} value={tareaForm.titulo} onChange={(e) => setTareaForm({ ...tareaForm, titulo: e.target.value })} />
+                </Campo>
+                <Campo etiqueta="Descripción">
+                  <input maxLength={2000} value={tareaForm.descripcion} onChange={(e) => setTareaForm({ ...tareaForm, descripcion: e.target.value })} />
+                </Campo>
+                {evento.personalAsignado.length === 0 ? (
+                  <p className="text-sm text-amber-800">Primero asigna personal a este evento.</p>
+                ) : (
+                  <Campo etiqueta="Empleados responsables">
+                    <select
+                      multiple
+                      required
+                      size={Math.min(Math.max(evento.personalAsignado.length, 2), 5)}
+                      value={tareaForm.responsablesIds}
+                      onChange={(e) => setTareaForm({
+                        ...tareaForm,
+                        responsablesIds: [...e.target.selectedOptions].map((opcion) => opcion.value)
+                      })}
+                      aria-label="Empleados responsables de la tarea"
+                    >
+                      {evento.personalAsignado.map((asignacion) => (
+                        <option key={asignacion.id} value={asignacion.id}>
+                          {asignacion.personal.nombre}{asignacion.funcion ? ` · ${asignacion.funcion}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="font-normal">Mantén Ctrl (Windows) o Cmd (Mac) para elegir a varias personas.</span>
+                  </Campo>
+                )}
+                <Boton type="submit" disabled={ocupado || !evento.personalAsignado.length || !tareaForm.responsablesIds.length}>
+                  Asignar tarea
+                </Boton>
+              </form>
+            </section>
+          )}
         </Panel>
       )}
 
