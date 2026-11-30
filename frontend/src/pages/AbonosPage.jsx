@@ -3,6 +3,7 @@ import DataTable from '../components/DataTable.jsx';
 import EncabezadoPagina from '../components/EncabezadoPagina.jsx';
 import Antetitulo from '../components/ui/Antetitulo.jsx';
 import Aviso from '../components/ui/Aviso.jsx';
+import Badge from '../components/ui/Badge.jsx';
 import Boton from '../components/ui/Boton.jsx';
 import Campo from '../components/ui/Campo.jsx';
 import ListaDatos from '../components/ui/ListaDatos.jsx';
@@ -28,6 +29,25 @@ function hoy() {
   return `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, '0')}-${String(ahora.getDate()).padStart(2, '0')}`;
 }
 
+// Estado actual de la cotización aceptada en el proceso de pago (RF-08 y RF-09), calculado con lo que ya se
+// guarda: contrato enviado o firmado, evento confirmado, lo pagado y la fecha límite del pago final
+function estadoAbonos(c) {
+  if (c.saldoPendiente <= 0) return { texto: 'Pagado', color: 'verde' };
+  if (c.solicitud.estado === 'confirmado') {
+    return c.fechaPagoFinal && hoy() > c.fechaPagoFinal
+      ? { texto: 'Pago final atrasado', color: 'rojo' }
+      : { texto: 'Confirmado · falta pago final', color: 'azul' };
+  }
+  if (c.contratoFirmadoEn) return { texto: 'Contrato firmado · falta 50%', color: 'amarillo' };
+  if (c.contratoEnviadoEn) return { texto: 'Contrato enviado', color: 'azul' };
+  return { texto: 'Falta enviar contrato', color: 'amarillo' };
+}
+
+function EstadoAbonos({ cotizacion }) {
+  const { texto, color } = estadoAbonos(cotizacion);
+  return <Badge color={color}>{texto}</Badge>;
+}
+
 const columnas = [
   { campo: 'id', titulo: 'N°', className: 'text-stone-500', render: (c) => `#${c.id}` },
   {
@@ -46,7 +66,8 @@ const columnas = [
     className: 'whitespace-nowrap',
     render: (c) => (c.solicitud.fecha ? formatearFecha(c.solicitud.fecha) : '—')
   },
-  { campo: 'total', titulo: 'Total', className: 'whitespace-nowrap', render: (c) => formatoPrecio.format(c.total) }
+  { campo: 'total', titulo: 'Total', className: 'whitespace-nowrap', render: (c) => formatoPrecio.format(c.total) },
+  { campo: 'estado', titulo: 'Estado', render: (c) => <EstadoAbonos cotizacion={c} /> }
 ];
 
 // Cotizaciones aceptadas por el cliente y sus abonos (RF-08)
@@ -176,6 +197,7 @@ function DetalleAbonos({ cotizacion: c, onRegistrado, onFirmado, onCambio }) {
     <>
       <Antetitulo className="mb-2">Cotización #{c.id}</Antetitulo>
       <h2 className="mb-2 text-xl font-bold">{solicitud.cliente}</h2>
+      <div className="mb-3"><EstadoAbonos cotizacion={c} /></div>
       <ListaDatos datos={[
         ['Solicitud', `#${solicitud.id} · ${solicitud.tipoEvento || 'Sin tipo de evento'}`],
         ['Fecha', solicitud.fecha ? formatearFecha(solicitud.fecha) : '—'],
