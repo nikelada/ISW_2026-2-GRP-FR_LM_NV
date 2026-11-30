@@ -24,7 +24,9 @@ function aRespuesta({ abonos, ...cotizacion }) {
     abonos: abonos.map(({ id, monto, fecha, createdAt }) => ({ id, monto, fecha: textoFecha(fecha), createdAt })),
     abonoActual,
     abonoMinimo: cotizacion.total / 2,
-    saldoPendiente: cotizacion.total - abonoActual
+    saldoPendiente: cotizacion.total - abonoActual,
+    // fecha límite del pago final (dos semanas antes del evento), para mostrar si está atrasado
+    fechaPagoFinal: cotizacion.solicitud?.fecha ? textoFecha(fechaPagoFinal(cotizacion.solicitud.fecha)) : null
   };
 }
 
