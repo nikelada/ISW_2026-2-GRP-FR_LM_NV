@@ -23,7 +23,8 @@ router.patch(
   validarSolicitudModificaciones,
   cotizacionController.solicitarModificaciones
 );
-// RF-10: respuesta del cliente, la registra Producción y Comercial
+// RF-10: Producción y Comercial la envía al cliente por correo (o la reenvía) y registra su respuesta
+router.patch('/:id/enviar', autorizarRol(ROLES_PRODUCCION), validarId, cotizacionController.enviar);
 router.patch('/:id/aceptar', autorizarRol(ROLES_PRODUCCION), validarId, cotizacionController.aceptar);
 router.patch('/:id/rechazar', autorizarRol(ROLES_PRODUCCION), validarId, validarRechazo, cotizacionController.rechazar);
 

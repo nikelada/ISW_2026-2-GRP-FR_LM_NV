@@ -1,6 +1,6 @@
 import { prisma } from '../config/prisma.js';
 import { fechaActual } from '../utils/fecha.js';
-import { aRespuesta as aRespuestaCotizacion, INCLUIR_COTIZACION } from './cotizacion.service.js';
+import { aRespuesta as aRespuestaCotizacion, fechaPagoFinal, INCLUIR_COTIZACION } from './cotizacion.service.js';
 import { aFecha, textoFecha, textoHora } from './solicitud.service.js';
 import { asegurarFechaLibre } from './calendario.service.js';
 import { avisarComprobante } from './avisoCliente.service.js';
@@ -11,7 +11,6 @@ const fechaDDMMAAAA = (fecha) => textoFecha(fecha).split('-').reverse().join('-'
 const conflicto = (mensaje, detalles) => Object.assign(new Error(mensaje), { status: 409, ...(detalles && { detalles }) });
 const sumar = (abonos) => abonos.reduce((suma, abono) => suma + abono.monto, 0);
 // RF-08: el pago final se hace dos semanas antes del evento
-const DIAS_PAGO_FINAL = 14;
 
 const INCLUIR_CON_ABONOS = {
   ...INCLUIR_COTIZACION,
@@ -97,13 +96,6 @@ export async function registrar({ cotizacionId, monto, fecha }) {
     return confirmaEvento;
   });
   return { ...(await obtenerCotizacion(cotizacionId)), eventoConfirmado };
-}
-
-// Fecha límite del pago final: dos semanas antes del evento
-function fechaPagoFinal(fechaEvento) {
-  const limite = new Date(fechaEvento);
-  limite.setUTCDate(limite.getUTCDate() - DIAS_PAGO_FINAL);
-  return limite;
 }
 
 // RF-08: calcula el comprobante de un abono y se lo envía al cliente por correo (avisoCliente.service.js lo

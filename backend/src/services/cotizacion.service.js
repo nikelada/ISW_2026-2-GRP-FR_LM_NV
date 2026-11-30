@@ -3,6 +3,7 @@ import { fechaActual } from '../utils/fecha.js';
 import { INCLUIR_CON_INVENTARIO, INCLUIR_OBJETOS, aObjeto } from './servicio.service.js';
 import * as solicitudService from './solicitud.service.js';
 import { textoFecha, textoHora } from './solicitud.service.js';
+import { avisarCotizacion } from './avisoCliente.service.js';
 
 // Con estos estados la cotización terminó sin concretarse y se puede cotizar de nuevo la solicitud
 const ESTADOS_CERRADOS = ['rechazada', 'sin_respuesta'];
@@ -26,6 +27,7 @@ export const INCLUIR_COTIZACION = {
   solicitud: {
     select: {
       id: true,
+      codigo: true,
       tipoEvento: true,
       fecha: true,
       horaInicio: true,
@@ -297,6 +299,7 @@ export function aRespuesta(cotizacion) {
     ...datos,
     solicitud: {
       id: solicitud.id,
+      codigo: solicitud.codigo,
       clienteId: solicitud.cliente.id,
       cliente: solicitud.cliente.nombre,
       tipoEvento: solicitud.tipoEvento,
@@ -320,9 +323,9 @@ export function aRespuesta(cotizacion) {
   };
 }
 
-export async function listar({ estado, solicitudId } = {}) {
+export async function listar({ estados, solicitudId } = {}) {
   const cotizaciones = await prisma.cotizacion.findMany({
-    where: { estado, solicitudId },
+    where: { estado: estados ? { in: estados } : undefined, solicitudId },
     include: INCLUIR_COTIZACION,
     orderBy: { createdAt: 'desc' }
   });
@@ -358,7 +361,8 @@ export function aprobar(id, usuario) {
 // RF-06 y RF-10: cuando Gerencia aprueba un precio nuevo de un servicio, las cotizaciones en revisión o
 // aprobadas que lo incluyen vuelven a Producción y Comercial ("modificaciones solicitadas", motivo
 // "precio desactualizado") con un comentario automático; al reenviarlas se recalculan con los precios
-// vigentes. Las aceptadas, rechazadas o sin respuesta no se tocan, y las que ya tenían modificaciones
+// vigentes. Las enviadas al cliente, aceptadas, rechazadas o sin respuesta no se tocan (el cliente ya tiene
+// la oferta con ese precio), y las que ya tenían modificaciones
 // solicitadas tampoco (ven el cambio en `cambiosDePrecio`). Se llama dentro de la transacción que aprueba
 // el precio y devuelve cuántas cotizaciones volvieron a Producción y Comercial.
 export async function devolverPorCambioDePrecio(transaction, { servicioId, nombre, anterior, nueva, usuario }) {
@@ -386,21 +390,21 @@ export function solicitarModificaciones(id, { motivos, comentario }, usuario) {
   );
 }
 
-// RF-10: Producción y Comercial registra que el cliente no aceptó una cotización aprobada, con los motivos
+// RF-10: Producción y Comercial registra que el cliente no aceptó una cotización que se le envió, con los motivos
 // y un detalle opcional. Con "no_respondio" queda "sin respuesta"; con los demás, "rechazada". En ambos casos
 // la solicitud vuelve a "Cotización pendiente" y la fecha sigue disponible.
 export function rechazar(id, { motivos, detalle }) {
   const estado = motivos.includes('no_respondio') ? 'sin_respuesta' : 'rechazada';
-  return cambiarEstado(id, 'aprobada', estado, 'Solo se pueden rechazar cotizaciones aprobadas por Gerencia.', {
+  return cambiarEstado(id, 'enviada', estado, 'Solo se puede registrar la respuesta de cotizaciones enviadas al cliente.', {
     motivosRechazo: motivos,
     detalleRechazo: detalle
   });
 }
 
-// RF-10: Producción y Comercial registra que el cliente aceptó una cotización aprobada por Gerencia.
+// RF-10: Producción y Comercial registra que el cliente aceptó la cotización que se le envió.
 // Se guarda el día de la aceptación: los abonos no pueden tener una fecha anterior.
 export function aceptar(id) {
-  return cambiarEstado(id, 'aprobada', 'aceptada', 'Solo se pueden aceptar cotizaciones aprobadas por Gerencia.', {
+  return cambiarEstado(id, 'enviada', 'aceptada', 'Solo se puede registrar la respuesta de cotizaciones enviadas al cliente.', {
     aceptadaEn: fechaActual()
   });
 }
@@ -451,4 +455,51 @@ export async function crear(datos) {
   });
 
   return aRespuesta(guardada);
+}
+
+// El pago final se hace a más tardar dos semanas antes del evento (RF-08)
+const DIAS_PAGO_FINAL = 14;
+export function fechaPagoFinal(fechaEvento) {
+  const limite = new Date(fechaEvento);
+  limite.setUTCDate(limite.getUTCDate() - DIAS_PAGO_FINAL);
+  return limite;
+}
+
+// RF-10: Producción y Comercial envía al cliente por correo una cotización aprobada por Gerencia (o la
+// reenvía). Queda "enviada" y se guarda cuándo; desde ahí se registra si el cliente la acepta o no.
+// Primero se envía el correo: si no sale, la cotización no cambia
+export async function enviar(id) {
+  const cotizacion = await prisma.cotizacion.findUnique({ where: { id }, include: INCLUIR_COTIZACION });
+  if (!cotizacion) throw Object.assign(new Error('Cotización no encontrada.'), { status: 404 });
+  if (!['aprobada', 'enviada'].includes(cotizacion.estado)) {
+    throw Object.assign(new Error('Solo se pueden enviar cotizaciones aprobadas por Gerencia.'), { status: 409 });
+  }
+  const cliente = await prisma.cliente.findUnique({ where: { id: cotizacion.solicitud.cliente.id }, select: { correo: true } });
+  if (!cliente?.correo) throw Object.assign(new Error('El cliente no tiene un correo registrado.'), { status: 409 });
+
+  const { solicitud, detalles, total } = aRespuesta(cotizacion);
+  // El abono inicial es la mitad del total, redondeada hacia arriba (con eso se llega al 50%)
+  const abonoInicial = Math.ceil(total / 2);
+  const enviado = await avisarCotizacion({
+    clienteId: solicitud.clienteId,
+    codigo: solicitud.codigo,
+    evento: { tipoEvento: solicitud.tipoEvento, fecha: solicitud.fecha },
+    // Con guion y no "a": Gmail lee la "a" como "a.m." y convierte mal el horario en enlace
+    horario: solicitud.horaInicio && solicitud.horaFin ? `${solicitud.horaInicio} – ${solicitud.horaFin}` : null,
+    lugar: solicitud.espacio?.nombre ?? solicitud.lugar,
+    detalles,
+    total,
+    abonoInicial,
+    pagoFinal: total - abonoInicial,
+    fechaLimite: textoFecha(fechaPagoFinal(cotizacion.solicitud.fecha))
+  });
+  if (!enviado) {
+    throw Object.assign(new Error('No se pudo enviar la cotización. Inténtalo de nuevo; si sigue fallando, avisa al administrador.'), { status: 503 });
+  }
+
+  await prisma.cotizacion.updateMany({
+    where: { id, estado: { in: ['aprobada', 'enviada'] } },
+    data: { estado: 'enviada', enviadaEn: new Date() }
+  });
+  return { cotizacion: await obtenerPorId(id), correo: cliente.correo };
 }

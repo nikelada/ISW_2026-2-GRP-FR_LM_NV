@@ -15,20 +15,22 @@ const ESTADOS_COTIZACION = [
   'sin_respuesta'
 ];
 
-// Filtros del listado: ?estado=&solicitudId= (ambos opcionales)
+// Filtros del listado: ?estado=&solicitudId= (ambos opcionales). estado puede traer varios separados
+// por coma, ej. ?estado=aprobada,enviada
 export function validarFiltros(req, res, next) {
   const errores = {};
-  const estado = String(req.query.estado || '').trim() || undefined;
+  const texto = String(req.query.estado || '').trim();
+  const estados = texto ? texto.split(',').map((estado) => estado.trim()) : undefined;
   const solicitudId = req.query.solicitudId ? idPositivo(req.query.solicitudId) : undefined;
 
-  if (estado && !ESTADOS_COTIZACION.includes(estado)) errores.estado = 'El estado de cotización no es válido.';
+  if (estados?.some((estado) => !ESTADOS_COTIZACION.includes(estado))) errores.estado = 'El estado de cotización no es válido.';
   if (solicitudId === null) errores.solicitudId = 'La solicitud indicada no es válida.';
 
   if (Object.keys(errores).length) {
     return res.status(400).json({ message: 'Revisa los filtros de búsqueda.', errores });
   }
 
-  req.filtros = { estado, solicitudId };
+  req.filtros = { estados, solicitudId };
   next();
 }
 

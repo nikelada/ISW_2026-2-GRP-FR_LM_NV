@@ -21,24 +21,44 @@ function lineas(campos, antes, despues) {
     .map((campo) => `${ETIQUETAS[campo]}: ${valorTexto(campo, antes(campo))} → ${valorTexto(campo, despues(campo))}`);
 }
 
-function armar(nombre, parrafos, datos) {
-  const texto = [`Hola ${nombre},`, '', ...parrafos, '', ...datos.map((d) => `- ${d}`), '', 'NES Eventos'].join('\n');
+// datos es una lista de textos (se muestra como viñetas) o una lista de secciones
+// { titulo, filas: [{ etiqueta, detalle?, nota?, valor?, destacado? }] }, que se muestran con su título y
+// una tabla con los valores a la derecha (Lucas, para la cotización). cierre son párrafos después de los datos
+function armarDatos(datos) {
+  if (datos.every((dato) => typeof dato === 'string')) {
+    return { texto: datos.map((d) => `- ${d}`), html: `<ul>${datos.map((d) => `<li>${escapar(d)}</li>`).join('')}</ul>` };
+  }
+  const texto = datos.flatMap(({ titulo, filas }, i) => [...(i ? [''] : []), titulo.toUpperCase(), ...filas.flatMap(({ etiqueta, detalle, nota, valor }) => [
+    `- ${etiqueta}${detalle ? ` (${detalle})` : ''}${valor ? `: ${valor}` : ''}`,
+    ...(nota ? [`  ${nota}`] : [])
+  ])]);
+  const celda = 'padding:6px 0;border-bottom:1px solid #e7e5e4;vertical-align:top';
+  const html = datos.map(({ titulo, filas }) => `<h3 style="color:#115e59;font-size:13px;text-transform:uppercase;letter-spacing:0.04em;margin:20px 0 4px">${escapar(titulo)}</h3>
+<table role="presentation" style="width:100%;border-collapse:collapse;font-size:14px">${filas.map(({ etiqueta, detalle, nota, valor, destacado }) => `<tr${destacado ? ' style="font-weight:bold"' : ''}>
+<td style="${celda}">${escapar(etiqueta)}${detalle ? `<div style="color:#78716c;font-size:12px">${escapar(detalle)}</div>` : ''}${nota ? `<div style="color:#78716c;font-size:12px">${escapar(nota)}</div>` : ''}</td>
+<td style="${celda};text-align:right;white-space:nowrap;padding-left:12px">${valor ? escapar(valor) : ''}</td></tr>`).join('')}</table>`).join('\n');
+  return { texto, html };
+}
+
+function armar(nombre, parrafos, datos, cierre = []) {
+  const partes = armarDatos(datos);
+  const texto = [`Hola ${nombre},`, '', ...parrafos, '', ...partes.texto, ...(cierre.length ? ['', ...cierre] : []), '', 'NES Eventos'].join('\n');
   const html = `<div style="font-family:Arial,sans-serif;color:#1c1917;max-width:560px">
 <h2 style="color:#115e59;margin:0 0 16px">NES Eventos</h2>
 <p>Hola ${escapar(nombre)},</p>
 ${parrafos.map((p) => `<p>${escapar(p)}</p>`).join('\n')}
-<ul>${datos.map((d) => `<li>${escapar(d)}</li>`).join('')}</ul>
-<p style="color:#78716c;font-size:12px;margin-top:24px">Este correo se envió automáticamente. Si tienes dudas, responde a este correo.</p>
+${partes.html}
+${cierre.map((p) => `<p style="margin-top:20px">${escapar(p)}</p>\n`).join('')}<p style="color:#78716c;font-size:12px;margin-top:24px">Este correo se envió automáticamente. Si tienes dudas, responde a este correo.</p>
 </div>`;
   return { texto, html };
 }
 
 // Devuelve si el correo salió
-async function enviar(clienteId, asunto, parrafos, datos) {
+async function enviar(clienteId, asunto, parrafos, datos, cierre) {
   try {
     const cliente = await prisma.cliente.findUnique({ where: { id: clienteId }, select: { nombre: true, correo: true } });
     if (!cliente) return false;
-    return await enviarCorreo({ para: cliente.correo, asunto, ...armar(cliente.nombre, parrafos, datos) });
+    return await enviarCorreo({ para: cliente.correo, asunto, ...armar(cliente.nombre, parrafos, datos, cierre) });
   } catch (error) {
     console.error('No se pudo avisar al cliente:', error.message);
     return false;
@@ -115,4 +135,74 @@ export function avisarComprobante(comprobante) {
     `Saldo pendiente: ${formatoPrecio.format(saldo)}`,
     ...(saldo > 0 ? [`Fecha límite de pago: ${fechaTexto(fechaLimite)} (dos semanas antes del evento)`] : [])
   ]);
+}
+
+// Cuando Producción y Comercial envía al cliente una cotización aprobada (RF-10). Va por secciones: datos
+// del evento, servicios (con lo que incluyen, sin costo), adicionales (solo si se agregaron unidades extra),
+// resumen y forma de pago. Los montos ya vienen calculados desde cotizacion.service.js
+const COBRO = { fijo: '', por_hora: ' por hora' };
+const precioUnidad = ({ precio, tipoPrecio }) => `${formatoPrecio.format(precio)}${COBRO[tipoPrecio]}`;
+const conHoras = (linea) => (linea.horas === undefined ? '' : ` × ${linea.horas} h`);
+const sumar = (lineas) => lineas.reduce((suma, linea) => suma + linea.subtotal, 0);
+
+export function avisarCotizacion(cotizacion) {
+  const { clienteId, codigo, evento, horario, lugar, detalles, total, abonoInicial, pagoFinal, fechaLimite } = cotizacion;
+  const adicionales = detalles.flatMap((detalle) => detalle.extras.map((extra) => ({ ...extra, servicio: detalle.nombre })));
+
+  const secciones = [
+    {
+      titulo: 'Datos del evento',
+      filas: [
+        { etiqueta: 'Evento', valor: evento.tipoEvento },
+        { etiqueta: 'Fecha', valor: fechaTexto(evento.fecha) },
+        ...(horario ? [{ etiqueta: 'Horario', valor: horario }] : []),
+        ...(lugar ? [{ etiqueta: 'Lugar', valor: lugar }] : [])
+      ]
+    },
+    {
+      titulo: 'Servicios',
+      filas: detalles.map((detalle) => {
+        const incluidos = detalle.incluye.filter((objeto) => objeto.cantidad > 0);
+        return {
+          etiqueta: detalle.nombre,
+          detalle: detalle.tipoPrecio === 'por_hora' ? `${precioUnidad(detalle)}${conHoras(detalle)}` : 'Precio fijo',
+          nota: incluidos.length ? `Incluye: ${incluidos.map((o) => `${o.nombre} × ${o.cantidad}`).join(', ')}` : null,
+          valor: formatoPrecio.format(detalle.subtotal)
+        };
+      })
+    },
+    ...(adicionales.length ? [{
+      titulo: 'Adicionales',
+      filas: adicionales.map((extra) => ({
+        etiqueta: `${extra.nombre} × ${extra.cantidad}`,
+        detalle: `${extra.servicio} · ${precioUnidad(extra)}${extra.tipoPrecio === 'fijo' ? ' por unidad' : ''}${conHoras(extra)}`,
+        valor: formatoPrecio.format(extra.subtotal)
+      }))
+    }] : []),
+    {
+      titulo: 'Resumen',
+      filas: [
+        { etiqueta: 'Servicios', valor: formatoPrecio.format(sumar(detalles)) },
+        ...(adicionales.length ? [{ etiqueta: 'Adicionales', valor: formatoPrecio.format(sumar(adicionales)) }] : []),
+        { etiqueta: 'Total', valor: formatoPrecio.format(total), destacado: true }
+      ]
+    },
+    {
+      titulo: 'Forma de pago',
+      filas: [
+        { etiqueta: 'Abono inicial (50%)', valor: formatoPrecio.format(abonoInicial) },
+        { etiqueta: 'Pago final', detalle: `Hasta el ${fechaTexto(fechaLimite)}, dos semanas antes del evento`, valor: formatoPrecio.format(pagoFinal) },
+        // En el sistema se asume que todos los pagos son por transferencia
+        { etiqueta: 'Medio de pago', valor: 'Transferencia' }
+      ]
+    }
+  ];
+
+  return enviar(
+    clienteId,
+    `Cotización de tu evento ${codigo}`,
+    [`Te enviamos la cotización de tu evento (solicitud ${codigo}).`],
+    secciones,
+    ['Responde este correo para aceptar la cotización.']
+  );
 }
