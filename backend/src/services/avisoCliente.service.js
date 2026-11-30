@@ -191,9 +191,7 @@ export function avisarCotizacion(cotizacion) {
       titulo: 'Forma de pago',
       filas: [
         { etiqueta: 'Abono inicial (50%)', valor: formatoPrecio.format(abonoInicial) },
-        { etiqueta: 'Pago final', detalle: `Hasta el ${fechaTexto(fechaLimite)}, dos semanas antes del evento`, valor: formatoPrecio.format(pagoFinal) },
-        // En el sistema se asume que todos los pagos son por transferencia
-        { etiqueta: 'Medio de pago', valor: 'Transferencia' }
+        { etiqueta: 'Pago final', detalle: `Hasta el ${fechaTexto(fechaLimite)}, dos semanas antes del evento`, valor: formatoPrecio.format(pagoFinal) }
       ]
     }
   ];
