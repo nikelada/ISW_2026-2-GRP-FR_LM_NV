@@ -374,6 +374,10 @@ model Cotizacion {
   aceptadaEn  DateTime?           @db.Date
   // última vez que se envió al cliente por correo (RF-10); se puede reenviar
   enviadaEn   DateTime?           @db.Timestamp(6)
+  // RF-09: última vez que se envió el contrato por correo (se puede reenviar), y cuándo lo firmó el cliente
+  // (respondiendo ese correo)
+  contratoEnviadoEn DateTime?     @db.Timestamp(6)
+  contratoFirmadoEn DateTime?     @db.Date
   // lo que pidió Gerencia la última vez que solicitó modificaciones (RF-10); se conserva al reenviarla
   motivosModificacion    MotivoModificacion[]
   comentarioModificacion String?              @db.VarChar(1000)
