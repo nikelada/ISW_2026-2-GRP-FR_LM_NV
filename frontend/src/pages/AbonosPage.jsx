@@ -68,13 +68,13 @@ export default function AbonosPage() {
     setAviso(null);
   }
 
-  function alRegistrar(_actualizada, monto) {
-    setAviso(`Abono de ${formatoPrecio.format(monto)} registrado.`);
+  function alRegistrar(actualizada, monto) {
+    setAviso(`Abono de ${formatoPrecio.format(monto)} registrado.${actualizada.eventoConfirmado ? ' Con el 50% pagado, el evento quedó confirmado.' : ''}`);
     recargar();
   }
 
-  function alConfirmar(confirmada) {
-    setAviso(`El evento de ${confirmada.solicitud.cliente} quedó confirmado.`);
+  function alFirmar(actualizada) {
+    setAviso(`Contrato firmado registrado.${actualizada.eventoConfirmado ? ' Con el 50% pagado, el evento quedó confirmado.' : ' Ya puedes registrar los abonos.'}`);
     recargar();
   }
 
@@ -106,7 +106,7 @@ export default function AbonosPage() {
         <Panel lateral>
           {aviso && <Aviso tipo="success">{aviso}</Aviso>}
           {seleccionada ? (
-            <DetalleAbonos key={seleccionada.id} cotizacion={seleccionada} onRegistrado={alRegistrar} onConfirmado={alConfirmar} onCambio={recargar} />
+            <DetalleAbonos key={seleccionada.id} cotizacion={seleccionada} onRegistrado={alRegistrar} onFirmado={alFirmar} onCambio={recargar} />
           ) : (
             <>
               <Antetitulo>Detalle</Antetitulo>
@@ -119,10 +119,11 @@ export default function AbonosPage() {
   );
 }
 
-// RF-08 y RF-09: el contrato (enviar o reenviar y confirmar el evento), y el total, abono mínimo (50%), abono
-// actual (se expande con cada abono), saldo pendiente y el formulario para registrar un abono. El monto no
-// puede superar el saldo y la fecha va entre el día de la aceptación y hoy (el backend valida lo mismo).
-function DetalleAbonos({ cotizacion: c, onRegistrado, onConfirmado, onCambio }) {
+// RF-08 y RF-09: el contrato (enviar o reenviar y registrar la firma), y el total, abono mínimo (50%), abono
+// actual (se expande con cada abono), saldo pendiente y el formulario para registrar un abono, que aparece
+// cuando el contrato está firmado. El monto no puede superar el saldo y la fecha va entre el día de la
+// aceptación y hoy (el backend valida lo mismo).
+function DetalleAbonos({ cotizacion: c, onRegistrado, onFirmado, onCambio }) {
   const { solicitud } = c;
   const confirmado = solicitud.estado === 'confirmado';
   const [monto, setMonto] = useState('');
@@ -181,7 +182,7 @@ function DetalleAbonos({ cotizacion: c, onRegistrado, onConfirmado, onCambio }) 
         ['Horario', formatearHorario(solicitud) || '—']
       ]} />
 
-      <Contrato cotizacion={c} confirmado={confirmado} onConfirmado={onConfirmado} onCambio={onCambio} />
+      <Contrato cotizacion={c} confirmado={confirmado} onFirmado={onFirmado} onCambio={onCambio} />
 
       <section className="grid gap-2 border-t border-stone-200 pt-4 text-sm" aria-label="Abonos">
         <p className="flex justify-between text-base font-bold">
@@ -227,60 +228,59 @@ function DetalleAbonos({ cotizacion: c, onRegistrado, onConfirmado, onCambio }) 
         </p>
       </section>
 
-      <form className="mt-5 grid gap-2.5 border-t border-stone-200 pt-4" onSubmit={registrar} noValidate>
-        {/* Lo habitual es enviar el contrato antes de cobrar el abono; no se bloquea porque el pago pudo llegar igual */}
-        {!confirmado && !c.contratoEnviadoEn && !pagada && (
-          <p className="text-xs text-amber-700">Aún no se envía el contrato. Lo habitual es enviarlo antes de registrar el abono inicial.</p>
-        )}
-        <Campo etiqueta="Ingresar abono" error={errores.monto}>
-          <input
-            type="number"
-            inputMode="numeric"
-            min="1"
-            max={c.saldoPendiente}
-            step="1"
-            placeholder="Monto"
-            value={monto}
-            disabled={pagada || registrando}
-            onChange={(e) => setMonto(e.target.value)}
-          />
-        </Campo>
-        {!pagada && atajo > 0 && (
-          <Boton variante="secundario" className="justify-self-start px-3 py-1.5 text-xs" disabled={registrando} onClick={() => setMonto(String(atajo))}>
-            Ingresar 50% ({formatoPrecio.format(atajo)})
+      {!c.contratoFirmadoEn ? (
+        <p className="mt-5 border-t border-stone-200 pt-4 text-xs text-stone-500">Los abonos se registran cuando el cliente firmó el contrato.</p>
+      ) : (
+        <form className="mt-5 grid gap-2.5 border-t border-stone-200 pt-4" onSubmit={registrar} noValidate>
+          <Campo etiqueta="Ingresar abono" error={errores.monto}>
+            <input
+              type="number"
+              inputMode="numeric"
+              min="1"
+              max={c.saldoPendiente}
+              step="1"
+              placeholder="Monto"
+              value={monto}
+              disabled={pagada || registrando}
+              onChange={(e) => setMonto(e.target.value)}
+            />
+          </Campo>
+          {!pagada && atajo > 0 && (
+            <Boton variante="secundario" className="justify-self-start px-3 py-1.5 text-xs" disabled={registrando} onClick={() => setMonto(String(atajo))}>
+              Ingresar 50% ({formatoPrecio.format(atajo)})
+            </Boton>
+          )}
+          <Campo etiqueta="Fecha del pago" error={errores.fecha}>
+            <input
+              type="date"
+              min={c.aceptadaEn || undefined}
+              max={hoy()}
+              value={fecha}
+              disabled={pagada || registrando}
+              onChange={(e) => setFecha(e.target.value)}
+            />
+          </Campo>
+          {error && !Object.keys(errores).length && <Aviso tipo="error" className="mb-0">{error}</Aviso>}
+          <Boton type="submit" className="w-full" disabled={pagada || registrando || !monto || !fecha}>
+            <span>{registrando ? 'Registrando…' : 'Registrar abono'}</span><span aria-hidden="true">→</span>
           </Boton>
-        )}
-        <Campo etiqueta="Fecha del pago" error={errores.fecha}>
-          <input
-            type="date"
-            min={c.aceptadaEn || undefined}
-            max={hoy()}
-            value={fecha}
-            disabled={pagada || registrando}
-            onChange={(e) => setFecha(e.target.value)}
-          />
-        </Campo>
-        {error && !Object.keys(errores).length && <Aviso tipo="error" className="mb-0">{error}</Aviso>}
-        <Boton type="submit" className="w-full" disabled={pagada || registrando || !monto || !fecha}>
-          <span>{registrando ? 'Registrando…' : 'Registrar abono'}</span><span aria-hidden="true">→</span>
-        </Boton>
-      </form>
+        </form>
+      )}
     </>
   );
 }
 
-// RF-09: el contrato y la confirmación del evento. Producción y Comercial envía el contrato por correo (o lo
-// reenvía) y, cuando el cliente lo firmó (respondiendo ese correo) y lo pagado llega al 50%, confirma el evento
-// con la fecha de la firma. El backend revisa además que la fecha del evento no haya pasado ni choque con otro evento
-function Contrato({ cotizacion: c, confirmado, onConfirmado, onCambio }) {
+// RF-09: el contrato. Producción y Comercial lo envía por correo (o lo reenvía) y, cuando el cliente responde ese
+// correo con el comprobante del abono inicial, registra el contrato firmado con su fecha. Desde ahí se registran
+// los abonos, y el evento se confirma solo cuando lo pagado llega al 50%
+function Contrato({ cotizacion: c, confirmado, onFirmado, onCambio }) {
   const [enviando, setEnviando] = useState(false);
   const [aviso, setAviso] = useState(null);
-  const [confirmando, setConfirmando] = useState(false);
+  const [firmando, setFirmando] = useState(false);
   const [fechaFirma, setFechaFirma] = useState(hoy);
   const [errores, setErrores] = useState({});
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
-  const falta = Math.ceil(c.abonoMinimo) - c.abonoActual;
 
   async function enviarContrato() {
     setEnviando(true);
@@ -296,13 +296,13 @@ function Contrato({ cotizacion: c, confirmado, onConfirmado, onCambio }) {
     }
   }
 
-  async function confirmar(event) {
+  async function firmar(event) {
     event.preventDefault();
     setGuardando(true);
     setErrores({});
     setError('');
     try {
-      onConfirmado(await abonoClienteService.confirmarEvento(c.id, { fechaFirma }));
+      onFirmado(await abonoClienteService.firmarContrato(c.id, { fechaFirma }));
     } catch (e) {
       setErrores(e.data?.errores || {});
       setError(e.message);
@@ -310,13 +310,13 @@ function Contrato({ cotizacion: c, confirmado, onConfirmado, onCambio }) {
     }
   }
 
-  if (confirmado) {
+  if (c.contratoFirmadoEn || confirmado) {
     return (
       <section className="mb-4 border-t border-stone-200 pt-4" aria-label="Contrato">
         <Antetitulo className="mb-1.5">Contrato</Antetitulo>
         <Aviso tipo="success" className="mb-0">
-          Evento confirmado.
-          {c.contratoFirmadoEn && ` Contrato firmado el ${fechaDDMMAAAA(c.contratoFirmadoEn.slice(0, 10))}.`}
+          {c.contratoFirmadoEn ? `Contrato firmado el ${fechaDDMMAAAA(c.contratoFirmadoEn.slice(0, 10))}.` : 'Contrato firmado.'}
+          {confirmado ? ' Evento confirmado.' : ' El evento se confirma cuando lo pagado llegue al 50%.'}
         </Aviso>
       </section>
     );
@@ -331,18 +331,19 @@ function Contrato({ cotizacion: c, confirmado, onConfirmado, onCambio }) {
         {enviando ? 'Enviando…' : c.contratoEnviadoEn ? 'Reenviar contrato' : 'Enviar contrato por correo'}
       </Boton>
 
-      {!confirmando ? (
+      {!firmando ? (
         <div className="grid gap-1.5">
-          <Boton className="w-full" disabled={enviando || !c.contratoEnviadoEn} onClick={() => setConfirmando(true)}>
-            <span>Confirmar evento</span><span aria-hidden="true">→</span>
+          <Boton className="w-full" disabled={enviando || !c.contratoEnviadoEn} onClick={() => setFirmando(true)}>
+            <span>Contrato firmado</span><span aria-hidden="true">→</span>
           </Boton>
           <p className="text-xs text-stone-500">
-            {c.contratoEnviadoEn ? 'Se confirma cuando el cliente firmó el contrato respondiendo el correo y lo pagado llega al 50%.' : 'Primero envía el contrato: el cliente lo firma respondiendo ese correo.'}
-            {falta > 0 && ` Faltan ${formatoPrecio.format(falta)} para el 50%.`}
+            {c.contratoEnviadoEn
+              ? 'Márcalo cuando el cliente responda el correo del contrato con el comprobante del abono inicial.'
+              : 'Primero envía el contrato: el cliente lo firma respondiendo ese correo.'}
           </p>
         </div>
       ) : (
-        <form className="grid gap-2.5 rounded-md border border-stone-200 p-3" onSubmit={confirmar} noValidate>
+        <form className="grid gap-2.5 rounded-md border border-stone-200 p-3" onSubmit={firmar} noValidate>
           <Antetitulo>Contrato firmado</Antetitulo>
           <Campo etiqueta="Fecha de firma" error={errores.fechaFirma}>
             <input type="date" min={c.aceptadaEn || undefined} max={hoy()} value={fechaFirma} disabled={guardando} onChange={(e) => setFechaFirma(e.target.value)} />
@@ -350,9 +351,9 @@ function Contrato({ cotizacion: c, confirmado, onConfirmado, onCambio }) {
           {error && !Object.keys(errores).length && <Aviso tipo="error" className="mb-0">{error}</Aviso>}
           <div className="flex gap-2.5">
             <Boton type="submit" className="flex-1" disabled={guardando || !fechaFirma}>
-              <span>{guardando ? 'Confirmando…' : 'Confirmar evento'}</span><span aria-hidden="true">→</span>
+              <span>{guardando ? 'Guardando…' : 'Registrar firma'}</span><span aria-hidden="true">→</span>
             </Boton>
-            <Boton variante="secundario" disabled={guardando} onClick={() => { setConfirmando(false); setErrores({}); setError(''); }}>Cancelar</Boton>
+            <Boton variante="secundario" disabled={guardando} onClick={() => { setFirmando(false); setErrores({}); setError(''); }}>Cancelar</Boton>
           </div>
         </form>
       )}
