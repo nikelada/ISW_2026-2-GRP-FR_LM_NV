@@ -33,16 +33,24 @@ export default function InventarioPage({ user }) {
   const vehiculosFetch = useFetch(useCallback(() => inventarioService.listarVehiculos(), []));
   const [categoriaActiva, setCategoriaActiva] = useState('objetos');
   const [solicitudId, setSolicitudId] = useState('');
+  const [filtrosDisponibilidad, setFiltrosDisponibilidad] = useState({
+    fecha: '',
+    horaInicio: '',
+    horaFin: '',
+    categoria: ''
+  });
+  const [consultaObjetos, setConsultaObjetos] = useState(null);
+  const [consultaVehiculos, setConsultaVehiculos] = useState(null);
   const disponibilidadObjetos = useFetch(
     useCallback(
-      () => solicitudId ? inventarioService.consultarDisponibilidad(Number(solicitudId)) : Promise.resolve([]),
-      [solicitudId]
+      () => consultaObjetos ? inventarioService.consultarDisponibilidad(consultaObjetos) : Promise.resolve([]),
+      [consultaObjetos]
     )
   );
   const disponibilidadVehiculos = useFetch(
     useCallback(
-      () => solicitudId ? inventarioService.consultarDisponibilidadVehiculos(Number(solicitudId)) : Promise.resolve([]),
-      [solicitudId]
+      () => consultaVehiculos ? inventarioService.consultarDisponibilidadVehiculos(consultaVehiculos) : Promise.resolve([]),
+      [consultaVehiculos]
     )
   );
   const [objetoEditando, setObjetoEditando] = useState(null);
@@ -52,17 +60,93 @@ export default function InventarioPage({ user }) {
   const [aviso, setAviso] = useState(null);
   const [guardando, setGuardando] = useState(false);
 
-  useEffect(() => {
-    if (!solicitudId && eventosFetch.datos.length) setSolicitudId(String(eventosFetch.datos[0].id));
-  }, [solicitudId, eventosFetch.datos]);
-
   const evento = eventosFetch.datos.find((item) => String(item.id) === solicitudId);
   const eventoCerrado = evento?.cierre?.estado === 'aprobado';
-  const datosObjetos = solicitudId ? disponibilidadObjetos.datos : inventarioFetch.datos;
+
+  function seleccionarEvento(id) {
+    setSolicitudId(id);
+    const seleccionado = eventosFetch.datos.find((item) => String(item.id) === id);
+    setFiltrosDisponibilidad({
+      fecha: seleccionado?.fecha || '',
+      horaInicio: seleccionado?.horaInicio || '',
+      horaFin: seleccionado?.horaFin || '',
+      categoria: ''
+    });
+    setConsultaObjetos(null);
+    setConsultaVehiculos(null);
+  }
+
+  useEffect(() => {
+    if (!solicitudId && eventosFetch.datos.length) {
+      seleccionarEvento(String(eventosFetch.datos[0].id));
+    }
+  }, [solicitudId, eventosFetch.datos]);
+
+  const datosObjetos = consultaObjetos ? disponibilidadObjetos.datos : [];
   const datosVehiculos = vehiculosFetch.datos.map((vehiculo) => ({
     ...vehiculo,
-    disponibilidadEvento: disponibilidadVehiculos.datos.find((item) => item.id === vehiculo.id)
+    disponibilidadConsulta: disponibilidadVehiculos.datos.find((item) => item.id === vehiculo.id)
   }));
+  const consultaObjetosCoincideEvento = Boolean(
+    evento
+    && consultaObjetos?.solicitudId === evento.id
+    && consultaObjetos.fecha === evento.fecha
+    && consultaObjetos.horaInicio === evento.horaInicio
+    && consultaObjetos.horaFin === evento.horaFin
+    && filtrosDisponibilidad.fecha === consultaObjetos.fecha
+    && filtrosDisponibilidad.horaInicio === consultaObjetos.horaInicio
+    && filtrosDisponibilidad.horaFin === consultaObjetos.horaFin
+    && filtrosDisponibilidad.categoria === (consultaObjetos.categoria || '')
+  );
+  const consultaVehiculosCoincideEvento = Boolean(
+    evento
+    && consultaVehiculos?.solicitudId === evento.id
+    && consultaVehiculos.fecha === evento.fecha
+    && consultaVehiculos.horaInicio === evento.horaInicio
+    && consultaVehiculos.horaFin === evento.horaFin
+    && filtrosDisponibilidad.fecha === consultaVehiculos.fecha
+    && filtrosDisponibilidad.horaInicio === consultaVehiculos.horaInicio
+    && filtrosDisponibilidad.horaFin === consultaVehiculos.horaFin
+  );
+  const categoriasObjetos = [...new Set(
+    inventarioFetch.datos.map((item) => item.categoria).filter(Boolean)
+  )].sort((a, b) => a.localeCompare(b, 'es'));
+
+  function cambiarFiltro(nombre, valor) {
+    setFiltrosDisponibilidad((actual) => ({ ...actual, [nombre]: valor }));
+    setConsultaObjetos(null);
+    setConsultaVehiculos(null);
+  }
+
+  function cambiarCategoriaActiva(categoria) {
+    setCategoriaActiva(categoria);
+    setFiltrosDisponibilidad((actual) => ({ ...actual, categoria: '' }));
+    setConsultaObjetos(null);
+    setConsultaVehiculos(null);
+  }
+
+  function buscarDisponibilidad(event) {
+    event.preventDefault();
+    const coincideConEvento = Boolean(
+      evento
+      && filtrosDisponibilidad.fecha === evento.fecha
+      && filtrosDisponibilidad.horaInicio === evento.horaInicio
+      && filtrosDisponibilidad.horaFin === evento.horaFin
+    );
+    const periodo = {
+      fecha: filtrosDisponibilidad.fecha,
+      horaInicio: filtrosDisponibilidad.horaInicio,
+      horaFin: filtrosDisponibilidad.horaFin,
+      ...(coincideConEvento ? { solicitudId: evento.id } : {})
+    };
+    setConsultaObjetos({
+      ...periodo,
+      ...(categoriaActiva === 'objetos' && filtrosDisponibilidad.categoria
+        ? { categoria: filtrosDisponibilidad.categoria }
+        : {})
+    });
+    setConsultaVehiculos(periodo);
+  }
 
   async function ejecutar(accion, mensaje, recargas = []) {
     setGuardando(true);
@@ -202,12 +286,10 @@ export default function InventarioPage({ user }) {
   }
 
   function estadoVehiculo(vehiculo) {
-    if (vehiculo.estado === 'fuera_servicio' || vehiculo.estado === 'mantencion') return 'fuera de servicio';
-    const reservado = vehiculo.reservas.some((reserva) => reserva.solicitudId === Number(solicitudId));
-    if (reservado || vehiculo.reservas.length || vehiculo.disponibilidadEvento?.disponible === false || vehiculo.estado === 'en_uso') {
-      return 'reservado';
-    }
-    return 'disponible';
+    if (vehiculo.estado !== 'disponible') return `fuera de servicio (${etiqueta(vehiculo.estado)})`;
+    if (vehiculo.disponibilidadConsulta?.disponible === true) return 'disponible';
+    if (vehiculo.disponibilidadConsulta) return 'no disponible';
+    return 'consulta pendiente';
   }
 
   return (
@@ -232,7 +314,7 @@ export default function InventarioPage({ user }) {
             variante={categoriaActiva === categoria.id ? 'primario' : 'secundario'}
             role="tab"
             aria-selected={categoriaActiva === categoria.id}
-            onClick={() => setCategoriaActiva(categoria.id)}
+            onClick={() => cambiarCategoriaActiva(categoria.id)}
           >
             {categoria.texto}
           </Boton>
@@ -241,7 +323,7 @@ export default function InventarioPage({ user }) {
 
       <Panel className="mb-4">
         <Campo etiqueta="Reservar para evento confirmado">
-          <select value={solicitudId} onChange={(event) => setSolicitudId(event.target.value)}>
+          <select value={solicitudId} onChange={(event) => seleccionarEvento(event.target.value)}>
             <option value="">Seleccionar evento</option>
             {eventosFetch.datos.map((item) => (
               <option key={item.id} value={item.id}>
@@ -254,6 +336,35 @@ export default function InventarioPage({ user }) {
         {!eventosFetch.cargando && !eventosFetch.datos.length && <Vacio>No hay eventos confirmados para reservar.</Vacio>}
         {evento && <p className="mt-2 text-sm text-stone-600">Evento #{evento.id}: {evento.fecha}, {evento.horaInicio}-{evento.horaFin}</p>}
         {eventoCerrado && <p className="mt-2 text-sm text-amber-800">El cierre del evento ya fue aprobado; no se pueden agregar reservas.</p>}
+        <form className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={buscarDisponibilidad}>
+          <Campo etiqueta="Fecha">
+            <input type="date" required value={filtrosDisponibilidad.fecha} onChange={(event) => cambiarFiltro('fecha', event.target.value)} />
+          </Campo>
+          <Campo etiqueta="Hora de inicio">
+            <input type="time" required value={filtrosDisponibilidad.horaInicio} onChange={(event) => cambiarFiltro('horaInicio', event.target.value)} />
+          </Campo>
+          <Campo etiqueta="Hora de término">
+            <input type="time" required value={filtrosDisponibilidad.horaFin} onChange={(event) => cambiarFiltro('horaFin', event.target.value)} />
+          </Campo>
+          {categoriaActiva === 'objetos' ? (
+            <Campo etiqueta="Categoría de equipo">
+              <select value={filtrosDisponibilidad.categoria} onChange={(event) => cambiarFiltro('categoria', event.target.value)}>
+                <option value="">Todas las categorías</option>
+                {categoriasObjetos.map((categoria) => <option key={categoria} value={categoria}>{categoria}</option>)}
+              </select>
+            </Campo>
+          ) : <div />}
+          <div className="sm:col-span-2 lg:col-span-4">
+            <Boton type="submit" disabled={guardando}>Consultar disponibilidad</Boton>
+          </div>
+        </form>
+        {evento
+          && !(categoriaActiva === 'objetos' ? consultaObjetosCoincideEvento : consultaVehiculosCoincideEvento)
+          && (consultaObjetos || consultaVehiculos) && (
+          <p className="mt-3 text-sm text-amber-800">
+            Para reservar, la búsqueda debe coincidir con la fecha y horario del evento confirmado seleccionado.
+          </p>
+        )}
         {disponibilidadObjetos.error && <Aviso tipo="error" className="mt-3">{disponibilidadObjetos.error}</Aviso>}
         {disponibilidadVehiculos.error && <Aviso tipo="error" className="mt-3">{disponibilidadVehiculos.error}</Aviso>}
       </Panel>
@@ -264,7 +375,7 @@ export default function InventarioPage({ user }) {
             {inventarioFetch.cargando && !inventarioFetch.datos.length
               ? <Vacio>Cargando objetos…</Vacio>
               : datosObjetos.length === 0
-                ? <Vacio>No hay objetos registrados.</Vacio>
+                ? <Vacio>{consultaObjetos ? 'No hay objetos que coincidan con los filtros.' : 'Consulta una fecha y horario para ver disponibilidad de equipos.'}</Vacio>
                 : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
@@ -273,7 +384,7 @@ export default function InventarioPage({ user }) {
                           <th className="p-2">Objeto / tipo</th>
                           <th className="p-2">Arriendo</th>
                           <th className="p-2">Stock</th>
-                          <th className="p-2">Estado para el evento</th>
+                          <th className="p-2">Disponibilidad</th>
                           <th className="p-2">Acciones</th>
                         </tr>
                       </thead>
@@ -291,20 +402,26 @@ export default function InventarioPage({ user }) {
                               {item.reutilizable && <span className="block text-stone-500">Fuera de servicio: {item.stockFueraServicio}</span>}
                             </td>
                             <td className="p-2">
-                              {solicitudId ? (
+                              <>
+                                <span className={item.disponible ? 'block font-semibold text-teal-800' : 'block font-semibold text-stone-600'}>
+                                  {item.disponible ? 'Disponible' : 'No disponible'}
+                                </span>
+                                <span className="block">Unidades disponibles: {item.stockDisponible}</span>
+                                {item.motivo && <span className="block text-amber-800">{item.motivo}</span>}
+                              </>
+                            </td>
+                            <td className="p-2">
+                              {consultaObjetosCoincideEvento ? (
                                 <>
-                                  <span className="block">Disponible: {item.stockDisponible}</span>
                                   {item.reutilizable && <span className="block text-teal-800">Reservado para el evento: {item.stockReservado}</span>}
                                   {item.reutilizable && <span className="block">En uso ahora: {item.stockEnUso}</span>}
                                   {!item.reutilizable && item.stockReservado > 0 && <span className="block text-stone-500">Consumido por este evento: {item.stockReservado}</span>}
                                 </>
-                              ) : <span className="text-stone-500">Selecciona un evento</span>}
-                            </td>
-                            <td className="p-2">
+                              ) : <span className="text-stone-500">Solo consulta</span>}
                               <div className="flex flex-wrap gap-2">
                                 {puedeEditar && <Boton variante="enlace" onClick={() => editarObjeto(item)}>Editar</Boton>}
                                 {puedeEditar && <Boton variante="enlace" onClick={() => eliminarObjeto(item)}>Eliminar</Boton>}
-                                {solicitudId && !eventoCerrado && (item.stockDisponible > 0 || item.stockReservado > 0) && (
+                                {consultaObjetosCoincideEvento && !eventoCerrado && (item.stockDisponible > 0 || item.stockReservado > 0) && (
                                   <div className="flex items-center gap-2" role="group" aria-label={`Reservas de ${item.nombre}`}>
                                     <Boton
                                       variante="secundario"
@@ -416,12 +533,19 @@ export default function InventarioPage({ user }) {
                         {datosVehiculos.map((vehiculo) => {
                           const estado = estadoVehiculo(vehiculo);
                           const yaReservado = vehiculo.reservas.some((reserva) => reserva.solicitudId === Number(solicitudId));
-                          const disponible = vehiculo.disponibilidadEvento?.disponible === true && !yaReservado;
+                          const disponible = consultaVehiculosCoincideEvento
+                            && vehiculo.disponibilidadConsulta?.disponible === true
+                            && !yaReservado;
                           return (
                             <tr key={vehiculo.id} className="border-b border-stone-100">
                               <td className="p-2 font-semibold">{vehiculo.nombre}</td>
                               <td className="p-2">{moneda(vehiculo.precio)}</td>
-                              <td className="p-2">{estado}</td>
+                              <td className="p-2">
+                                <span>{estado}</span>
+                                {vehiculo.disponibilidadConsulta?.motivo && (
+                                  <span className="block text-amber-800">{vehiculo.disponibilidadConsulta.motivo}</span>
+                                )}
+                              </td>
                               <td className="p-2">
                                 {vehiculo.reservas.length
                                   ? vehiculo.reservas.map((reserva) => (

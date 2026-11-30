@@ -1,3 +1,5 @@
+import { esFechaValida, esHoraValida } from './solicitud.middleware.js';
+
 export function validarInventario(req, res, next) {
   const nombre = String(req.body.nombre || '').trim();
   const categoria = String(req.body.categoria || '').trim();
@@ -32,11 +34,38 @@ export function validarInventario(req, res, next) {
 }
 
 export function validarConsultaDisponibilidad(req, res, next) {
-  const solicitudId = Number(req.query.solicitudId);
-  if (!Number.isInteger(solicitudId) || solicitudId <= 0) {
+  const solicitudIdTexto = String(req.query.solicitudId || '').trim();
+  const solicitudId = solicitudIdTexto ? Number(solicitudIdTexto) : undefined;
+  const fecha = String(req.query.fecha || '').trim();
+  const horaInicio = String(req.query.horaInicio || '').trim();
+  const horaFin = String(req.query.horaFin || '').trim();
+  const categoria = String(req.query.categoria || '').trim();
+  const hayHorario = Boolean(fecha || horaInicio || horaFin);
+
+  if (solicitudId !== undefined && (!Number.isInteger(solicitudId) || solicitudId <= 0)) {
     return res.status(400).json({ message: 'Indica un evento válido para consultar disponibilidad.' });
   }
-  req.consulta = { solicitudId };
+  if (!solicitudId && !hayHorario) {
+    return res.status(400).json({ message: 'Indica un evento o una fecha y horario para consultar disponibilidad.' });
+  }
+  if (hayHorario && (
+    !esFechaValida(fecha)
+    || !esHoraValida(horaInicio)
+    || !esHoraValida(horaFin)
+    || horaFin.slice(0, 5) <= horaInicio.slice(0, 5)
+  )) {
+    return res.status(400).json({ message: 'Indica una fecha y un horario válidos; el término debe ser posterior al inicio.' });
+  }
+  if (categoria.length > 100) {
+    return res.status(400).json({ message: 'La categoría no puede superar 100 caracteres.' });
+  }
+  req.consulta = {
+    solicitudId,
+    fecha: fecha || undefined,
+    horaInicio: horaInicio ? horaInicio.slice(0, 5) : undefined,
+    horaFin: horaFin ? horaFin.slice(0, 5) : undefined,
+    categoria: categoria || undefined
+  };
   next();
 }
 
