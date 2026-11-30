@@ -1,5 +1,6 @@
 import { prisma } from '../config/prisma.js';
 import { asegurarEventoAbierto } from './operaciones.service.js';
+import { aFecha, aHora } from './solicitud.service.js';
 import {
   consultarDisponibilidad as consultarDisponibilidadRecursos,
   reservarRecurso
@@ -23,6 +24,26 @@ async function obtenerEventoConfirmado(solicitudId) {
 
 function aRespuesta(item) {
   return { ...item, precio: Number(item.precio) };
+}
+
+async function obtenerPeriodoDisponibilidad(consulta) {
+  const filtros = typeof consulta === 'number' ? { solicitudId: consulta } : (consulta || {});
+  const evento = filtros.solicitudId
+    ? await obtenerEventoConfirmado(filtros.solicitudId)
+    : null;
+  const periodo = {
+    fecha: filtros.fecha ? aFecha(filtros.fecha) : evento?.fecha,
+    horaInicio: filtros.horaInicio ? aHora(filtros.horaInicio) : evento?.horaInicio,
+    horaFin: filtros.horaFin ? aHora(filtros.horaFin) : evento?.horaFin
+  };
+  if (!periodo.fecha || !periodo.horaInicio || !periodo.horaFin) {
+    throw errorConEstado('Indica un evento confirmado o una fecha y horario válidos para consultar disponibilidad.', 400);
+  }
+  const correspondeAlEvento = evento
+    && evento.fecha.getTime() === periodo.fecha.getTime()
+    && evento.horaInicio.getTime() === periodo.horaInicio.getTime()
+    && evento.horaFin.getTime() === periodo.horaFin.getTime();
+  return { ...periodo, solicitudId: correspondeAlEvento ? evento.id : undefined };
 }
 
 function tieneHorario(evento) {
@@ -71,9 +92,15 @@ export async function obtenerPorId(id) {
   return aRespuesta(item);
 }
 
-export async function consultarDisponibilidad(solicitudId) {
-  const evento = await obtenerEventoConfirmado(solicitudId);
-  const items = await prisma.inventario.findMany({ orderBy: [{ categoria: 'asc' }, { nombre: 'asc' }] });
+export async function consultarDisponibilidad(consulta) {
+  const periodo = await obtenerPeriodoDisponibilidad(consulta);
+  const filtros = typeof consulta === 'number' ? { solicitudId: consulta } : (consulta || {});
+  const items = await prisma.inventario.findMany({
+    where: filtros.categoria
+      ? { categoria: { equals: filtros.categoria, mode: 'insensitive' } }
+      : undefined,
+    orderBy: [{ categoria: 'asc' }, { nombre: 'asc' }]
+  });
   const reservas = await prisma.reservaInventario.findMany({
     where: {
       inventarioId: { in: items.map((item) => item.id) },
@@ -84,17 +111,19 @@ export async function consultarDisponibilidad(solicitudId) {
   });
   const reservasPorItem = new Map(items.map((item) => [item.id, []]));
   for (const reserva of reservas) reservasPorItem.get(reserva.inventarioId).push(reserva);
-  return items.map((item) => {
+  const resultado = items.map((item) => {
     const delItem = reservasPorItem.get(item.id);
-    const delEvento = delItem.filter((reserva) => reserva.solicitudId === evento.id);
+    const delEvento = periodo.solicitudId
+      ? delItem.filter((reserva) => reserva.solicitudId === periodo.solicitudId)
+      : [];
     const totalDelEvento = delEvento.reduce((suma, reserva) => suma + reserva.cantidad, 0);
     const actuales = delItem.filter((reserva) =>
-      reserva.solicitudId !== evento.id && seSuperpone(reserva.solicitud, evento)
+      reserva.solicitudId !== periodo.solicitudId && seSuperpone(reserva.solicitud, periodo)
     );
     const comprometido = item.reutilizable
       ? actuales.reduce((suma, reserva) => suma + reserva.cantidad, 0)
       : delItem
-        .filter((reserva) => reserva.solicitudId !== evento.id)
+        .filter((reserva) => reserva.solicitudId !== periodo.solicitudId)
         .reduce((suma, reserva) => suma + reserva.cantidad, 0);
     const capacidad = Math.max(0, item.stock - item.stockFueraServicio - comprometido);
     const puedeReservar = Math.max(0, capacidad - totalDelEvento);
@@ -106,15 +135,37 @@ export async function consultarDisponibilidad(solicitudId) {
           && ahora < finEvento(reserva.solicitud).getTime())
         .reduce((suma, reserva) => suma + reserva.cantidad, 0)
       : 0;
+    let motivo = null;
+    if (puedeReservar === 0) {
+      if (item.stock === 0) {
+        motivo = 'No hay unidades registradas en el inventario.';
+      } else if (item.reutilizable && item.stockFueraServicio >= item.stock) {
+        motivo = 'Todo el stock está fuera de servicio.';
+      } else if (periodo.solicitudId && totalDelEvento > 0) {
+        motivo = 'Ya está reservado para este evento y no quedan unidades adicionales.';
+      } else if (item.reutilizable && actuales.length > 0) {
+        motivo = 'El stock está reservado para eventos que se superponen con este horario.';
+      } else if (!item.reutilizable && delItem.length > 0) {
+        motivo = 'El stock está comprometido en reservas existentes.';
+      } else {
+        motivo = 'No quedan unidades disponibles para el período consultado.';
+      }
+    }
 
     return {
       ...aRespuesta(item),
       stockDisponible: puedeReservar,
       stockReservado: totalDelEvento,
       stockEnUso: enUso,
-      stockFueraServicio: item.reutilizable ? item.stockFueraServicio : 0
+      stockFueraServicio: item.reutilizable ? item.stockFueraServicio : 0,
+      disponible: puedeReservar > 0,
+      motivo
     };
   });
+  resultado.sort((a, b) => Number(b.disponible) - Number(a.disponible)
+    || a.categoria.localeCompare(b.categoria, 'es')
+    || a.nombre.localeCompare(b.nombre, 'es'));
+  return resultado;
 }
 
 export async function crear(datos) {
@@ -303,14 +354,16 @@ export async function actualizarVehiculo(id, datos) {
   return { ...actualizado, precio: Number(actualizado.precio) };
 }
 
-export async function consultarDisponibilidadVehiculos(solicitudId) {
-  const evento = await obtenerEventoConfirmado(solicitudId);
+export async function consultarDisponibilidadVehiculos(consulta) {
+  const periodo = await obtenerPeriodoDisponibilidad(consulta);
+  const filtros = typeof consulta === 'number' ? {} : (consulta || {});
   return consultarDisponibilidadRecursos({
-    fecha: evento.fecha.toISOString().slice(0, 10),
-    horaInicio: evento.horaInicio.toISOString().slice(11, 16),
-    horaFin: evento.horaFin.toISOString().slice(11, 16),
+    ...periodo,
+    fecha: periodo.fecha.toISOString().slice(0, 10),
+    horaInicio: periodo.horaInicio.toISOString().slice(11, 16),
+    horaFin: periodo.horaFin.toISOString().slice(11, 16),
     tipo: 'vehiculo',
-    solicitudId
+    categoria: filtros.categoria
   });
 }
 

@@ -43,7 +43,7 @@ export async function eliminar(req, res, next) {
 
 export async function consultarDisponibilidad(req, res, next) {
   try {
-    res.json(await inventarioService.consultarDisponibilidad(req.consulta.solicitudId));
+    res.json(await inventarioService.consultarDisponibilidad(req.consulta));
   } catch (error) {
     next(error);
   }
@@ -111,7 +111,7 @@ export async function actualizarVehiculo(req, res, next) {
 
 export async function consultarDisponibilidadVehiculos(req, res, next) {
   try {
-    res.json(await inventarioService.consultarDisponibilidadVehiculos(req.consulta.solicitudId));
+    res.json(await inventarioService.consultarDisponibilidadVehiculos(req.consulta));
   } catch (error) {
     next(error);
   }
