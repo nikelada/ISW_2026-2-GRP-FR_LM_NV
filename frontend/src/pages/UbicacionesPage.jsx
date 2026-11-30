@@ -40,13 +40,36 @@ export default function UbicacionesPage() {
     horaFin: '',
     categoria: ''
   });
-  const [disponibilidad, setDisponibilidad] = useState([]);
-  const [consultaAplicada, setConsultaAplicada] = useState(null);
-  const [consultaRealizada, setConsultaRealizada] = useState(false);
+  const [consultaDisponibilidad, setConsultaDisponibilidad] = useState(null);
+  const disponibilidadFetch = useFetch(
+    useCallback(
+      () => consultaDisponibilidad
+        ? ubicacionesService.consultarDisponibilidad(consultaDisponibilidad)
+        : Promise.resolve([]),
+      [consultaDisponibilidad]
+    ),
+    []
+  );
   const [aviso, setAviso] = useState(null);
   const [ocupado, setOcupado] = useState(false);
   const evento = eventoFetch.datos;
+  const eventoSeleccionado = eventosFetch.datos.find((item) => String(item.id) === eventoId);
   const cerrado = evento?.cierre?.estado === 'aprobado';
+  const periodoValido = Boolean(
+    filtrosDisponibilidad.fecha
+    && filtrosDisponibilidad.horaInicio
+    && filtrosDisponibilidad.horaFin
+    && filtrosDisponibilidad.horaInicio < filtrosDisponibilidad.horaFin
+  );
+  const disponibilidad = consultaDisponibilidad && !disponibilidadFetch.cargando
+    ? disponibilidadFetch.datos
+    : [];
+  const consultaAplicada = consultaDisponibilidad;
+  const consultaRealizada = Boolean(
+    consultaDisponibilidad
+    && !disponibilidadFetch.cargando
+    && !disponibilidadFetch.error
+  );
 
   useEffect(() => {
     if (!eventoId && eventosFetch.datos.length) {
@@ -60,6 +83,35 @@ export default function UbicacionesPage() {
       });
     }
   }, [eventoId, eventosFetch.datos]);
+
+  useEffect(() => {
+    if (!periodoValido) {
+      setConsultaDisponibilidad(null);
+      return;
+    }
+
+    const coincideConEvento = Boolean(
+      eventoSeleccionado
+      && filtrosDisponibilidad.fecha === eventoSeleccionado.fecha
+      && filtrosDisponibilidad.horaInicio === eventoSeleccionado.horaInicio
+      && filtrosDisponibilidad.horaFin === eventoSeleccionado.horaFin
+    );
+    setConsultaDisponibilidad({
+      ...filtrosDisponibilidad,
+      tipo: 'espacio',
+      ...(coincideConEvento ? { solicitudId: eventoSeleccionado.id } : {})
+    });
+  }, [
+    eventoSeleccionado?.fecha,
+    eventoSeleccionado?.horaFin,
+    eventoSeleccionado?.horaInicio,
+    eventoSeleccionado?.id,
+    filtrosDisponibilidad.categoria,
+    filtrosDisponibilidad.fecha,
+    filtrosDisponibilidad.horaFin,
+    filtrosDisponibilidad.horaInicio,
+    periodoValido
+  ]);
 
   const consultaCoincideEvento = Boolean(
     evento
@@ -85,16 +137,12 @@ export default function UbicacionesPage() {
       horaFin: seleccionado?.horaFin || '',
       categoria: ''
     });
-    setDisponibilidad([]);
-    setConsultaAplicada(null);
-    setConsultaRealizada(false);
+    setConsultaDisponibilidad(null);
   }
 
   function cambiarFiltro(nombre, valor) {
     setFiltrosDisponibilidad((actual) => ({ ...actual, [nombre]: valor }));
-    setDisponibilidad([]);
-    setConsultaAplicada(null);
-    setConsultaRealizada(false);
+    setConsultaDisponibilidad(null);
   }
 
   async function guardarRecurso(event) {
@@ -116,37 +164,11 @@ export default function UbicacionesPage() {
       setRecursoForm(RECURSO_VACIO);
       setRecursoEditando(null);
       setAviso({ tipo: 'success', texto: recursoEditando ? 'Ubicación actualizada.' : 'Ubicación registrada.' });
-      await recursosFetch.recargar();
+      await Promise.all([recursosFetch.recargar(), disponibilidadFetch.recargar()]);
     } catch (error) {
       setAviso({ tipo: 'error', texto: error.message });
     } finally {
       setOcupado(false);
-    }
-  }
-
-  async function buscarDisponibilidad(event) {
-    event.preventDefault();
-    setAviso(null);
-    setDisponibilidad([]);
-    setConsultaRealizada(false);
-    const coincideConEvento = Boolean(
-      evento
-      && filtrosDisponibilidad.fecha === evento.fecha
-      && filtrosDisponibilidad.horaInicio === evento.horaInicio
-      && filtrosDisponibilidad.horaFin === evento.horaFin
-    );
-    const consulta = {
-      ...filtrosDisponibilidad,
-      tipo: 'espacio',
-      ...(coincideConEvento ? { solicitudId: evento.id } : {})
-    };
-    try {
-      const resultado = await ubicacionesService.consultarDisponibilidad(consulta);
-      setDisponibilidad(resultado);
-      setConsultaAplicada(consulta);
-      setConsultaRealizada(true);
-    } catch (error) {
-      setAviso({ tipo: 'error', texto: error.message });
     }
   }
 
@@ -160,9 +182,12 @@ export default function UbicacionesPage() {
     try {
       await ubicacionesService.reservarRecurso(evento.id, recursoId);
       setAviso({ tipo: 'success', texto: 'Espacio reservado para el evento.' });
-      setDisponibilidad([]);
-      setConsultaRealizada(false);
-      await Promise.all([eventoFetch.recargar(), eventosFetch.recargar(), recursosFetch.recargar()]);
+      await Promise.all([
+        disponibilidadFetch.recargar(),
+        eventoFetch.recargar(),
+        eventosFetch.recargar(),
+        recursosFetch.recargar()
+      ]);
     } catch (error) {
       setAviso({ tipo: 'error', texto: error.message });
     } finally {
@@ -270,7 +295,7 @@ export default function UbicacionesPage() {
           <Panel>
             <h2 className="mb-3 text-lg font-bold">Consultar disponibilidad de espacios</h2>
             {cerrado && <Aviso tipo="warning"><p>El cierre del evento ya fue aprobado; no se pueden modificar sus reservas.</p></Aviso>}
-            <form className="mb-4 grid gap-3 sm:grid-cols-2" onSubmit={buscarDisponibilidad}>
+            <div className="mb-4 grid gap-3 sm:grid-cols-2">
               <Campo etiqueta="Fecha">
                 <input type="date" required value={filtrosDisponibilidad.fecha} onChange={(e) => cambiarFiltro('fecha', e.target.value)} />
               </Campo>
@@ -286,10 +311,17 @@ export default function UbicacionesPage() {
               <Campo etiqueta="Hora de término">
                 <input type="time" required value={filtrosDisponibilidad.horaFin} onChange={(e) => cambiarFiltro('horaFin', e.target.value)} />
               </Campo>
-              <div className="sm:col-span-2">
-                <Boton type="submit" disabled={ocupado}>Consultar disponibilidad</Boton>
-              </div>
-            </form>
+            </div>
+            {!periodoValido && filtrosDisponibilidad.horaInicio && filtrosDisponibilidad.horaFin
+              && filtrosDisponibilidad.horaInicio >= filtrosDisponibilidad.horaFin && (
+              <p className="mb-3 text-sm text-amber-800">La hora de término debe ser posterior a la hora de inicio.</p>
+            )}
+            {periodoValido && disponibilidadFetch.cargando && (
+              <p className="mb-3 text-sm text-stone-500" role="status">Consultando disponibilidad…</p>
+            )}
+            {disponibilidadFetch.error && (
+              <Aviso tipo="error" className="mb-3">{disponibilidadFetch.error}</Aviso>
+            )}
             {evento && !consultaCoincideEvento && consultaAplicada && (
               <p className="mb-3 text-sm text-amber-800">
                 Para reservar, consulta con la fecha y horario del evento confirmado seleccionado.

@@ -62,6 +62,12 @@ export default function InventarioPage({ user }) {
 
   const evento = eventosFetch.datos.find((item) => String(item.id) === solicitudId);
   const eventoCerrado = evento?.cierre?.estado === 'aprobado';
+  const periodoValido = Boolean(
+    filtrosDisponibilidad.fecha
+    && filtrosDisponibilidad.horaInicio
+    && filtrosDisponibilidad.horaFin
+    && filtrosDisponibilidad.horaInicio < filtrosDisponibilidad.horaFin
+  );
 
   function seleccionarEvento(id) {
     setSolicitudId(id);
@@ -82,10 +88,53 @@ export default function InventarioPage({ user }) {
     }
   }, [solicitudId, eventosFetch.datos]);
 
-  const datosObjetos = consultaObjetos ? disponibilidadObjetos.datos : [];
+  useEffect(() => {
+    if (!periodoValido) {
+      setConsultaObjetos(null);
+      setConsultaVehiculos(null);
+      return;
+    }
+
+    const coincideConEvento = Boolean(
+      evento
+      && filtrosDisponibilidad.fecha === evento.fecha
+      && filtrosDisponibilidad.horaInicio === evento.horaInicio
+      && filtrosDisponibilidad.horaFin === evento.horaFin
+    );
+    const periodo = {
+      fecha: filtrosDisponibilidad.fecha,
+      horaInicio: filtrosDisponibilidad.horaInicio,
+      horaFin: filtrosDisponibilidad.horaFin,
+      ...(coincideConEvento ? { solicitudId: evento.id } : {})
+    };
+    setConsultaObjetos({
+      ...periodo,
+      ...(categoriaActiva === 'objetos' && filtrosDisponibilidad.categoria
+        ? { categoria: filtrosDisponibilidad.categoria }
+        : {})
+    });
+    setConsultaVehiculos(periodo);
+  }, [
+    categoriaActiva,
+    evento?.fecha,
+    evento?.horaFin,
+    evento?.horaInicio,
+    evento?.id,
+    filtrosDisponibilidad.categoria,
+    filtrosDisponibilidad.fecha,
+    filtrosDisponibilidad.horaFin,
+    filtrosDisponibilidad.horaInicio,
+    periodoValido
+  ]);
+
+  const datosObjetos = consultaObjetos && !disponibilidadObjetos.cargando
+    ? disponibilidadObjetos.datos
+    : [];
   const datosVehiculos = vehiculosFetch.datos.map((vehiculo) => ({
     ...vehiculo,
-    disponibilidadConsulta: disponibilidadVehiculos.datos.find((item) => item.id === vehiculo.id)
+    disponibilidadConsulta: consultaVehiculos && !disponibilidadVehiculos.cargando
+      ? disponibilidadVehiculos.datos.find((item) => item.id === vehiculo.id)
+      : undefined
   }));
   const consultaObjetosCoincideEvento = Boolean(
     evento
@@ -123,29 +172,6 @@ export default function InventarioPage({ user }) {
     setFiltrosDisponibilidad((actual) => ({ ...actual, categoria: '' }));
     setConsultaObjetos(null);
     setConsultaVehiculos(null);
-  }
-
-  function buscarDisponibilidad(event) {
-    event.preventDefault();
-    const coincideConEvento = Boolean(
-      evento
-      && filtrosDisponibilidad.fecha === evento.fecha
-      && filtrosDisponibilidad.horaInicio === evento.horaInicio
-      && filtrosDisponibilidad.horaFin === evento.horaFin
-    );
-    const periodo = {
-      fecha: filtrosDisponibilidad.fecha,
-      horaInicio: filtrosDisponibilidad.horaInicio,
-      horaFin: filtrosDisponibilidad.horaFin,
-      ...(coincideConEvento ? { solicitudId: evento.id } : {})
-    };
-    setConsultaObjetos({
-      ...periodo,
-      ...(categoriaActiva === 'objetos' && filtrosDisponibilidad.categoria
-        ? { categoria: filtrosDisponibilidad.categoria }
-        : {})
-    });
-    setConsultaVehiculos(periodo);
   }
 
   async function ejecutar(accion, mensaje, recargas = []) {
@@ -336,7 +362,7 @@ export default function InventarioPage({ user }) {
         {!eventosFetch.cargando && !eventosFetch.datos.length && <Vacio>No hay eventos confirmados para reservar.</Vacio>}
         {evento && <p className="mt-2 text-sm text-stone-600">Evento #{evento.id}: {evento.fecha}, {evento.horaInicio}-{evento.horaFin}</p>}
         {eventoCerrado && <p className="mt-2 text-sm text-amber-800">El cierre del evento ya fue aprobado; no se pueden agregar reservas.</p>}
-        <form className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={buscarDisponibilidad}>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Campo etiqueta="Fecha">
             <input type="date" required value={filtrosDisponibilidad.fecha} onChange={(event) => cambiarFiltro('fecha', event.target.value)} />
           </Campo>
@@ -354,10 +380,14 @@ export default function InventarioPage({ user }) {
               </select>
             </Campo>
           ) : <div />}
-          <div className="sm:col-span-2 lg:col-span-4">
-            <Boton type="submit" disabled={guardando}>Consultar disponibilidad</Boton>
-          </div>
-        </form>
+        </div>
+        {!periodoValido && filtrosDisponibilidad.horaInicio && filtrosDisponibilidad.horaFin
+          && filtrosDisponibilidad.horaInicio >= filtrosDisponibilidad.horaFin && (
+          <p className="mt-2 text-sm text-amber-800">La hora de término debe ser posterior a la hora de inicio.</p>
+        )}
+        {periodoValido && (disponibilidadObjetos.cargando || disponibilidadVehiculos.cargando) && (
+          <p className="mt-2 text-sm text-stone-500" role="status">Actualizando disponibilidad…</p>
+        )}
         {evento
           && !(categoriaActiva === 'objetos' ? consultaObjetosCoincideEvento : consultaVehiculosCoincideEvento)
           && (consultaObjetos || consultaVehiculos) && (
@@ -372,10 +402,12 @@ export default function InventarioPage({ user }) {
       {categoriaActiva === 'objetos' ? (
         <div className={`grid grid-cols-1 items-start gap-4 ${puedeEditar ? 'lg:grid-cols-[minmax(0,1fr)_380px]' : ''}`}>
           <Panel>
-            {inventarioFetch.cargando && !inventarioFetch.datos.length
+            {consultaObjetos && disponibilidadObjetos.cargando
+              ? <Vacio>Consultando disponibilidad…</Vacio>
+              : inventarioFetch.cargando && !inventarioFetch.datos.length
               ? <Vacio>Cargando objetos…</Vacio>
               : datosObjetos.length === 0
-                ? <Vacio>{consultaObjetos ? 'No hay objetos que coincidan con los filtros.' : 'Consulta una fecha y horario para ver disponibilidad de equipos.'}</Vacio>
+                ? <Vacio>{consultaObjetos ? 'No hay objetos que coincidan con los filtros.' : 'Selecciona una fecha y un horario válido para consultar disponibilidad de equipos.'}</Vacio>
                 : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
@@ -513,6 +545,7 @@ export default function InventarioPage({ user }) {
       ) : (
         <div className={`grid grid-cols-1 items-start gap-4 ${puedeEditar ? 'lg:grid-cols-[minmax(0,1fr)_380px]' : ''}`}>
           <Panel>
+            {!consultaVehiculos && <p className="mb-3 text-sm text-stone-500">Selecciona una fecha y un horario válido para consultar disponibilidad de vehículos.</p>}
             {vehiculosFetch.cargando && !vehiculosFetch.datos.length
               ? <Vacio>Cargando vehículos…</Vacio>
               : datosVehiculos.length === 0
