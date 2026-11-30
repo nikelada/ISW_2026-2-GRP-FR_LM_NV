@@ -23,20 +23,35 @@ function lineas(campos, antes, despues) {
 
 // datos es una lista de textos (se muestra como viñetas) o una lista de secciones
 // { titulo, filas: [{ etiqueta, detalle?, nota?, valor?, destacado? }] }, que se muestran con su título y
-// una tabla con los valores a la derecha (Lucas, para la cotización). cierre son párrafos después de los datos
+// una tabla con los valores a la derecha, o { titulo, parrafos: [...] }, que se muestran como texto
+// (Lucas, para la cotización y el contrato). cierre son párrafos después de los datos
 function armarDatos(datos) {
+  if (datos.documento) return armarDocumento(datos.documento);
   if (datos.every((dato) => typeof dato === 'string')) {
     return { texto: datos.map((d) => `- ${d}`), html: `<ul>${datos.map((d) => `<li>${escapar(d)}</li>`).join('')}</ul>` };
   }
-  const texto = datos.flatMap(({ titulo, filas }, i) => [...(i ? [''] : []), titulo.toUpperCase(), ...filas.flatMap(({ etiqueta, detalle, nota, valor }) => [
+  const texto = datos.flatMap(({ titulo, filas = [], parrafos = [] }, i) => [...(i ? [''] : []), titulo.toUpperCase(), ...parrafos, ...filas.flatMap(({ etiqueta, detalle, nota, valor }) => [
     `- ${etiqueta}${detalle ? ` (${detalle})` : ''}${valor ? `: ${valor}` : ''}`,
     ...(nota ? [`  ${nota}`] : [])
   ])]);
   const celda = 'padding:6px 0;border-bottom:1px solid #e7e5e4;vertical-align:top';
-  const html = datos.map(({ titulo, filas }) => `<h3 style="color:#115e59;font-size:13px;text-transform:uppercase;letter-spacing:0.04em;margin:20px 0 4px">${escapar(titulo)}</h3>
-<table role="presentation" style="width:100%;border-collapse:collapse;font-size:14px">${filas.map(({ etiqueta, detalle, nota, valor, destacado }) => `<tr${destacado ? ' style="font-weight:bold"' : ''}>
+  const html = datos.map(({ titulo, filas = [], parrafos = [] }) => `<h3 style="color:#115e59;font-size:13px;text-transform:uppercase;letter-spacing:0.04em;margin:20px 0 4px">${escapar(titulo)}</h3>
+${parrafos.map((p) => `<p style="margin:4px 0 8px;font-size:14px">${escapar(p)}</p>`).join('\n')}${filas.length ? `<table role="presentation" style="width:100%;border-collapse:collapse;font-size:14px">${filas.map(({ etiqueta, detalle, nota, valor, destacado }) => `<tr${destacado ? ' style="font-weight:bold"' : ''}>
 <td style="${celda}">${escapar(etiqueta)}${detalle ? `<div style="color:#78716c;font-size:12px">${escapar(detalle)}</div>` : ''}${nota ? `<div style="color:#78716c;font-size:12px">${escapar(nota)}</div>` : ''}</td>
-<td style="${celda};text-align:right;white-space:nowrap;padding-left:12px">${valor ? escapar(valor) : ''}</td></tr>`).join('')}</table>`).join('\n');
+<td style="${celda};text-align:right;white-space:nowrap;padding-left:12px">${valor ? escapar(valor) : ''}</td></tr>`).join('')}</table>` : ''}`).join('\n');
+  return { texto, html };
+}
+
+// Un documento formal (el contrato): título, comparecencia y cláusulas "PRIMERO: Objeto. Texto", dentro de un recuadro
+function armarDocumento({ titulo, subtitulo, parrafos = [], clausulas = [] }) {
+  const texto = [titulo.toUpperCase(), ...(subtitulo ? [subtitulo] : []), '', ...parrafos, ...clausulas.flatMap(({ numero, titulo: nombre, texto: contenido }) => ['', `${numero}: ${nombre}. ${contenido}`])];
+  const parrafo = 'margin:0 0 12px;font-size:14px;line-height:1.6;text-align:justify';
+  const html = `<div style="border:1px solid #d6d3d1;border-radius:4px;padding:24px 24px 12px;margin:20px 0;font-family:Georgia,'Times New Roman',serif;background:#ffffff">
+<p style="text-align:center;font-weight:bold;font-size:15px;letter-spacing:0.06em;margin:0">${escapar(titulo.toUpperCase())}</p>
+${subtitulo ? `<p style="text-align:center;color:#78716c;font-size:13px;margin:4px 0 0">${escapar(subtitulo)}</p>\n` : ''}<hr style="border:none;border-top:1px solid #e7e5e4;margin:16px 0">
+${parrafos.map((p) => `<p style="${parrafo}">${escapar(p)}</p>`).join('\n')}
+${clausulas.map(({ numero, titulo: nombre, texto: contenido }) => `<p style="${parrafo}"><strong>${escapar(numero)}: ${escapar(nombre)}.</strong> ${escapar(contenido)}</p>`).join('\n')}
+</div>`;
   return { texto, html };
 }
 
@@ -202,5 +217,56 @@ export function avisarCotizacion(cotizacion) {
     [`Te enviamos la cotización de tu evento (solicitud ${codigo}).`],
     secciones,
     ['Responde este correo para aceptar la cotización.']
+  );
+}
+
+// Contrato de prestación de servicios (RF-09), que Producción y Comercial envía después de que el cliente
+// acepta la cotización. No repite el detalle: remite a la cotización aceptada, que forma parte del contrato.
+// Solo usa datos que el sistema tiene (no inventa condiciones como la cancelación). El pago va en dos partes
+// de 50%, y el cliente lo acepta respondiendo el correo con el comprobante de transferencia del abono inicial
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+// AAAA-MM-DD a "20 de diciembre de 2026", para el contrato
+const fechaLarga = (fecha) => {
+  const [anio, mes, dia] = fecha.split('-').map(Number);
+  return `${dia} de ${MESES[mes - 1]} de ${anio}`;
+};
+
+// RF-09: el contrato va en tercera persona ("el Cliente"), con la forma usual en Chile (comparecencia y
+// cláusulas PRIMERO, SEGUNDO...). Remite a la cotización aceptada en vez de repetirla
+export function avisarContrato(contrato) {
+  const { clienteId, codigo, cliente, fecha, evento, aceptadaEn, total, abonoInicial, pagoFinal, fechaLimite } = contrato;
+  const precio = (monto) => formatoPrecio.format(monto);
+  // "el siguiente evento: matrimonio, a realizarse el 20 de diciembre de 2026, entre las 19:00 y las 23:00 horas, en Hotel Plaza, para 120 personas";
+  // lo que la solicitud no tenga no se menciona
+  const datosEvento = [
+    `${evento.tipoEvento ? `el siguiente evento: ${evento.tipoEvento.charAt(0).toLowerCase()}${evento.tipoEvento.slice(1)}, a` : 'el evento a'} realizarse el ${fechaLarga(evento.fecha)}`,
+    evento.horaInicio && evento.horaFin && `entre las ${evento.horaInicio} y las ${evento.horaFin} horas`,
+    evento.lugar && `en ${evento.lugar}`,
+    evento.cantidadPersonas && `para ${evento.cantidadPersonas} personas`
+  ].filter(Boolean).join(', ');
+  const identificacion = [cliente.rut && `RUT ${cliente.rut}`, cliente.correo && `correo electrónico ${cliente.correo}`].filter(Boolean).join(', ');
+  const documento = {
+    titulo: 'Contrato de prestación de servicios',
+    subtitulo: `Evento ${codigo}`,
+    parrafos: [`Con fecha ${fechaLarga(fecha)}, entre NES Eventos, RUT (RUT empresa), en adelante "el Prestador", y ${cliente.nombre}${identificacion ? `, ${identificacion}` : ''}, en adelante "el Cliente", y conjuntamente "las Partes", se ha convenido el siguiente contrato de prestación de servicios:`],
+    clausulas: [
+      { numero: 'PRIMERO', titulo: 'Objeto', texto: `Por el presente instrumento, el Cliente encarga al Prestador, quien acepta, la prestación de servicios para ${datosEvento}. Los servicios contratados y su precio son los indicados en la cotización de la solicitud ${codigo}, aceptada por el Cliente con fecha ${fechaLarga(aceptadaEn)}, la que forma parte integrante del presente contrato.` },
+      { numero: 'SEGUNDO', titulo: 'Precio y forma de pago', texto: `El precio total de los servicios es de ${precio(total)}, que el Cliente pagará al Prestador en dos cuotas: (a) un abono inicial equivalente al 50% del precio, esto es, ${precio(abonoInicial)}, al momento de aceptar el presente contrato; y (b) el saldo, equivalente al 50% restante, esto es, ${precio(pagoFinal)}, a más tardar el ${fechaLarga(fechaLimite)}, catorce días antes de la fecha del evento.` },
+      { numero: 'TERCERO', titulo: 'Reserva y confirmación', texto: 'La fecha del evento quedará reservada y el evento se entenderá confirmado una vez que el Prestador reciba la aceptación del presente contrato y registre el pago del abono inicial. Mientras ello no ocurra, el Prestador no garantiza la disponibilidad de la fecha.' },
+      { numero: 'CUARTO', titulo: 'Modificaciones', texto: `Toda modificación de los servicios contratados deberá ser solicitada por el Cliente al Prestador respondiendo a este correo, con el asunto "Cambios Evento ${codigo}".` },
+      // Texto general: la cancelación no está en el sistema y se resuelve fuera de él
+      { numero: 'QUINTO', titulo: 'Cancelación', texto: 'Si el Cliente decide cancelar el evento, deberá comunicarlo por escrito al Prestador respondiendo a este correo, con la mayor anticipación posible. Las consecuencias de la cancelación, incluido el destino de los montos pagados, serán acordadas por las Partes conforme a la legislación vigente. Si el Prestador no pudiera prestar los servicios por causas que le sean imputables, restituirá al Cliente los montos pagados. Ninguna de las Partes responderá por incumplimientos debidos a caso fortuito o fuerza mayor.' },
+      // "sin perjuicio..." porque la Ley 19.496 (art. 16 letra e) deja sin efecto las limitaciones absolutas de responsabilidad
+      { numero: 'SEXTO', titulo: 'Daños y responsabilidad', texto: 'El Cliente será responsable de los daños que él o sus invitados causen a las instalaciones, equipos y demás bienes dispuestos para el evento. El Prestador no asume responsabilidad por la pérdida, hurto o daño de objetos personales del Cliente o de sus invitados, ni por los daños que estos causen, sin perjuicio de su responsabilidad por los hechos que le sean imputables.' },
+      { numero: 'SÉPTIMO', titulo: 'Aceptación', texto: 'El Cliente aceptará el presente contrato respondiendo a este correo desde la dirección indicada y adjuntando el comprobante de pago del abono inicial. Las Partes acuerdan que dicha aceptación tendrá el mismo valor que su firma, conforme a la Ley N° 19.799 sobre documentos electrónicos y firma electrónica.' }
+    ]
+  };
+
+  return enviar(
+    clienteId,
+    `Contrato de tu evento ${codigo}`,
+    [`Te enviamos el contrato de prestación de servicios de tu evento, según la cotización que aceptaste. Revísalo con calma antes de aceptarlo.`],
+    { documento },
+    ['Para aceptar este contrato, responde este correo adjuntando el comprobante de transferencia del abono inicial.']
   );
 }

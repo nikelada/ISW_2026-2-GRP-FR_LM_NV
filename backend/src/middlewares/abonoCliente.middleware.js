@@ -27,3 +27,20 @@ export function validarAbonoCliente(req, res, next) {
   req.body = { cotizacionId, monto, fecha };
   next();
 }
+
+// Para confirmar el evento (RF-09): { fechaFirma: 'AAAA-MM-DD' }.
+// Lo que depende de la cotización (aceptación, 50% y fecha del evento) lo revisa el servicio
+export function validarConfirmacion(req, res, next) {
+  const errores = {};
+  const fechaFirma = String(req.body.fechaFirma ?? '').trim();
+
+  if (!fechaFirma) errores.fechaFirma = 'La fecha de firma es obligatoria.';
+  else if (!esFechaValida(fechaFirma)) errores.fechaFirma = 'La fecha no es válida.';
+
+  if (Object.keys(errores).length) {
+    return res.status(400).json({ message: 'Revisa los datos de la confirmación.', errores });
+  }
+
+  req.body = { fechaFirma };
+  next();
+}

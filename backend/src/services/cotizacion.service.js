@@ -28,6 +28,7 @@ export const INCLUIR_COTIZACION = {
     select: {
       id: true,
       codigo: true,
+      estado: true,
       tipoEvento: true,
       fecha: true,
       horaInicio: true,
@@ -300,6 +301,8 @@ export function aRespuesta(cotizacion) {
     solicitud: {
       id: solicitud.id,
       codigo: solicitud.codigo,
+      // estado de la solicitud: con "confirmado" el evento ya está confirmado (RF-09)
+      estado: solicitud.estado,
       clienteId: solicitud.cliente.id,
       cliente: solicitud.cliente.nombre,
       tipoEvento: solicitud.tipoEvento,

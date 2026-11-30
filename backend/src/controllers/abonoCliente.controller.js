@@ -23,3 +23,19 @@ export async function registrar(req, res, next) {
     next(error);
   }
 }
+
+export async function enviarContrato(req, res, next) {
+  try {
+    res.json(await abonoClienteService.enviarContrato(req.params.id));
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function confirmarEvento(req, res, next) {
+  try {
+    res.json(await abonoClienteService.confirmarEvento(req.params.id, req.body));
+  } catch (error) {
+    next(error);
+  }
+}
