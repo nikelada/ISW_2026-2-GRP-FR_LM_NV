@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import DataTable from '../components/DataTable.jsx';
 import EncabezadoPagina from '../components/EncabezadoPagina.jsx';
 import { textoEspacio } from '../components/SelectorLugar.jsx';
@@ -260,10 +260,16 @@ export default function CotizacionesPage({ user, params }) {
   );
 }
 
+// "$5.000 por hora"
+const textoPrecioUnidad = ({ precio, tipoPrecio }) => `${formatoPrecio.format(precio)} ${tipoPrecio === 'por_hora' ? 'por hora' : 'fijo'}`;
+
 // Cada servicio: arriba la versión del precio (fecha, tipo y precio unitario) y abajo, aparte, el cálculo.
+// Debajo, lo que incluye del inventario (sin costo) y sus unidades extra, cada una con su subtotal.
 // accion se muestra en la misma línea que el título "Servicios cotizados". Con onQuitar, cada servicio
 // tiene la opción de quitarlo; vacio es el texto cuando no queda ningún servicio.
-function DetalleCalculo({ detalles, total, accion, onQuitar, deshabilitado = false, vacio }) {
+// Con onCambiarExtra (al cotizar) se elige cuántas unidades extra llevar de cada objeto que tiene precio
+// extra: opcionesExtra trae esos objetos por servicio y extras, lo escrito en cada campo.
+function DetalleCalculo({ detalles, total, accion, onQuitar, deshabilitado = false, vacio, opcionesExtra, extras, onCambiarExtra }) {
   return (
     <section className="border-t border-stone-200 pt-4" aria-label="Servicios cotizados">
       <div className="mb-2.5 flex items-center justify-between gap-3">
@@ -290,6 +296,46 @@ function DetalleCalculo({ detalles, total, accion, onQuitar, deshabilitado = fal
               <span className="text-stone-600">Subtotal</span>
               <span className="whitespace-nowrap font-medium">{formatoPrecio.format(d.subtotal)}</span>
             </p>
+            {d.incluye?.some((objeto) => objeto.cantidad > 0) && (
+              <small className="mt-1 block text-stone-500">
+                Incluye sin costo: {d.incluye.filter((objeto) => objeto.cantidad > 0).map((objeto) => `${objeto.nombre} × ${objeto.cantidad}`).join(', ')}
+              </small>
+            )}
+            {onCambiarExtra ? (
+              (opcionesExtra?.get(d.servicioId) ?? []).map((objeto) => {
+                const extra = d.extras?.find((x) => x.inventarioId === objeto.inventarioId);
+                return (
+                  <div key={objeto.inventarioId} className="mt-1.5 flex items-center justify-between gap-3">
+                    <span className="min-w-0 text-stone-600">
+                      {objeto.nombre} extra <small className="text-stone-500">· {textoPrecioUnidad(objeto.precioExtra)}</small>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <input
+                        type="number"
+                        aria-label={`Unidades extra de ${objeto.nombre}`}
+                        className="w-16"
+                        min="0"
+                        step="1"
+                        placeholder="0"
+                        value={extras[`${d.servicioId}-${objeto.inventarioId}`] ?? ''}
+                        onChange={(e) => onCambiarExtra(d.servicioId, objeto.inventarioId, e.target.value)}
+                      />
+                      <span className="w-20 whitespace-nowrap text-right font-medium">{extra ? formatoPrecio.format(extra.subtotal) : '—'}</span>
+                    </span>
+                  </div>
+                );
+              })
+            ) : (
+              (d.extras ?? []).map((extra) => (
+                <p key={extra.inventarioId} className="mt-1.5 flex justify-between gap-3">
+                  <span className="text-stone-600">
+                    {extra.nombre} extra × {extra.cantidad}{' '}
+                    <small className="text-stone-500">· {textoPrecioUnidad(extra)}{extra.horas !== undefined ? ` · ${extra.horas} h` : ''}</small>
+                  </span>
+                  <span className="whitespace-nowrap font-medium">{formatoPrecio.format(extra.subtotal)}</span>
+                </p>
+              ))
+            )}
           </li>
         ))}
       </ul>
@@ -519,8 +565,33 @@ function CotizarSolicitud({ solicitud: s, catalogo, errorCatalogo, onEnviada }) 
   const [calculo, setCalculo] = useState(null);
   const [calculando, setCalculando] = useState(false);
   const [error, setError] = useState('');
+  // Si el error del cálculo es de las unidades extra se mantiene el cálculo anterior a la vista, para
+  // poder corregir los campos, pero no se puede enviar hasta que el cálculo vuelva a resultar
+  const [errorEnExtras, setErrorEnExtras] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const enCalculo = editando ? borrador : servicios;
+  // Unidades extra escritas en cada campo: { 'servicioId-inventarioId': '3' }. Si Gerencia pidió
+  // modificaciones se parte de las que tenía la cotización
+  const [extras, setExtras] = useState(() => Object.fromEntries((modificacion?.extras ?? [])
+    .map(({ servicioId, inventarioId, cantidad }) => [`${servicioId}-${inventarioId}`, String(cantidad)])));
+  // Objetos con precio extra de cada servicio del catálogo
+  const opcionesExtra = useMemo(() => new Map(catalogo.map((servicio) => [
+    servicio.id,
+    (servicio.incluye ?? []).filter((objeto) => objeto.precioExtra)
+  ])), [catalogo]);
+  // Lo que se manda al calcular: solo los campos con más de 0 y de servicios que están en el cálculo.
+  // Se pasa como texto para que el cálculo se repita solo cuando cambia de verdad
+  const claveExtras = JSON.stringify(Object.entries(extras)
+    .filter(([, cantidad]) => Number(cantidad) > 0)
+    .map(([clave, cantidad]) => {
+      const [servicioId, inventarioId] = clave.split('-').map(Number);
+      return { servicioId, inventarioId, cantidad: Number(cantidad) };
+    })
+    .filter((extra) => enCalculo.includes(extra.servicioId)));
+
+  function cambiarExtra(servicioId, inventarioId, valor) {
+    setExtras((actuales) => ({ ...actuales, [`${servicioId}-${inventarioId}`]: valor }));
+  }
 
   // Cada cambio en los servicios vuelve a calcular (con los precios vigentes)
   useEffect(() => {
@@ -531,12 +602,19 @@ function CotizarSolicitud({ solicitud: s, catalogo, errorCatalogo, onEnviada }) 
     let vigente = true;
     setCalculando(true);
     setError('');
-    cotizacionService.calcular({ solicitudId: s.id, servicios: enCalculo })
+    setErrorEnExtras(false);
+    cotizacionService.calcular({ solicitudId: s.id, servicios: enCalculo, extras: JSON.parse(claveExtras) })
       .then((resultado) => { if (vigente) setCalculo(resultado); })
-      .catch((e) => { if (vigente) { setCalculo(null); setError(e.message); } })
+      .catch((e) => {
+        if (!vigente) return;
+        const enExtras = Boolean(e.data?.errores?.extras);
+        if (!enExtras) setCalculo(null);
+        setErrorEnExtras(enExtras);
+        setError(e.data?.errores?.extras || e.message);
+      })
       .finally(() => { if (vigente) setCalculando(false); });
     return () => { vigente = false; };
-  }, [s.id, enCalculo]);
+  }, [s.id, enCalculo, claveExtras]);
 
   const ocupado = calculando || enviando;
   // Mientras llega el cálculo nuevo, no se muestran los servicios recién quitados
@@ -590,7 +668,7 @@ function CotizarSolicitud({ solicitud: s, catalogo, errorCatalogo, onEnviada }) 
     setEnviando(true);
     setError('');
     try {
-      onEnviada(await cotizacionService.crear({ solicitudId: s.id, servicios }));
+      onEnviada(await cotizacionService.crear({ solicitudId: s.id, servicios, extras: JSON.parse(claveExtras) }));
     } catch (e) {
       setError(e.message);
       setEnviando(false);
@@ -636,6 +714,9 @@ function CotizarSolicitud({ solicitud: s, catalogo, errorCatalogo, onEnviada }) 
           onQuitar={editando ? quitar : undefined}
           deshabilitado={calculando}
           vacio="Agrega al menos un servicio."
+          opcionesExtra={opcionesExtra}
+          extras={extras}
+          onCambiarExtra={cambiarExtra}
         />
       ) : !servicios.length ? (
         <Vacio>La solicitud no tiene servicios disponibles para cotizar.</Vacio>
@@ -663,7 +744,7 @@ function CotizarSolicitud({ solicitud: s, catalogo, errorCatalogo, onEnviada }) 
       {error && <Aviso tipo="error" className="mt-3.5">{error}</Aviso>}
 
       <div className="mt-5">
-        <Boton className="w-full" onClick={enviar} disabled={editando || !calculo || !servicios.length || ocupado}>
+        <Boton className="w-full" onClick={enviar} disabled={editando || !calculo || errorEnExtras || !servicios.length || ocupado}>
           <span>{enviando ? 'Enviando…' : 'Enviar a revisión de Gerencia'}</span><span aria-hidden="true">→</span>
         </Boton>
       </div>
