@@ -8,8 +8,8 @@ import Vacio from '../components/ui/Vacio.jsx';
 import { useFetch } from '../hooks/useFetch.js';
 import * as operacionesService from '../services/operacionesService.js';
 import * as inventarioService from '../services/inventarioService.js';
+import { etiquetaValor } from '../utils/etiquetas.js';
 
-const etiqueta = (texto = '') => texto.replaceAll('_', ' ');
 const moneda = (valor) => Number(valor).toLocaleString('es-CL', { style: 'currency', currency: 'CLP' });
 
 function ListaEstado({
@@ -35,6 +35,7 @@ function ListaEstado({
                 <strong>{item.titulo || item.concepto || item.recurso?.nombre || item.inventario?.nombre}</strong>
                 {item.cantidad !== undefined && <span className="ml-2 text-stone-600">· {item.cantidad} unidad(es)</span>}
                 {item.descripcion && <span className="block text-stone-500">{item.descripcion}</span>}
+                {campoEstado && <span className="ml-2 text-stone-500">{etiquetaValor(item[campoEstado])}</span>}
                 {mostrarResponsables && (
                   <span className="block text-stone-500">
                     Responsables: {item.responsables?.length
@@ -178,7 +179,7 @@ export default function OperacionesPage({ user }) {
                 <h2 className="text-xl font-bold">{evento.cliente.nombre}</h2>
                 <p className="text-sm text-stone-600">{evento.fecha} · {evento.horaInicio}-{evento.horaFin} · {evento.lugar || 'Sin lugar'}</p>
               </div>
-              <span className="rounded-full bg-stone-100 px-3 py-1 text-sm font-semibold">{etiqueta(evento.cierre?.estado || 'sin iniciar cierre')}</span>
+              <span className="rounded-full bg-stone-100 px-3 py-1 text-sm font-semibold">{evento.cierre ? etiquetaValor(evento.cierre.estado) : 'Cierre no iniciado'}</span>
             </div>
 
             <section className="grid gap-2">

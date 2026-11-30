@@ -2,8 +2,19 @@ import { prisma } from '../config/prisma.js';
 import { aFecha, aHora } from './solicitud.service.js';
 import { asegurarEventoAbierto } from './operaciones.service.js';
 
+const ETIQUETAS_ESTADO = {
+  disponible: 'disponible',
+  en_uso: 'en uso',
+  mantencion: 'en mantenimiento',
+  fuera_servicio: 'fuera de servicio'
+};
+
 function errorConEstado(message, status = 400) {
   return Object.assign(new Error(message), { status });
+}
+
+function etiquetaEstado(estado) {
+  return ETIQUETAS_ESTADO[estado] || 'no disponible';
 }
 
 function filtroReserva(fecha, horaInicio, horaFin, excluirSolicitudId) {
@@ -37,7 +48,7 @@ export async function consultarDisponibilidad(consulta) {
   const resultado = recursos.map((recurso) => {
     let motivo = null;
     if (recurso.estado !== 'disponible') {
-      motivo = `Estado del recurso: ${recurso.estado.replaceAll('_', ' ')}.`;
+      motivo = `Estado del recurso: ${etiquetaEstado(recurso.estado)}.`;
     } else if (recurso.reservas.length) {
       const reserva = recurso.reservas[0];
       motivo = reserva.solicitud.id === consulta.solicitudId
@@ -60,7 +71,7 @@ export async function reservarRecurso(solicitudId, recursoId) {
         throw errorConEstado('Los objetos se reservan desde Inventario.', 409);
       }
       if (recurso.estado !== 'disponible') {
-        throw errorConEstado(`El recurso no se puede reservar: su estado es ${recurso.estado.replaceAll('_', ' ')}.`, 409);
+        throw errorConEstado(`El recurso no se puede reservar: su estado es ${etiquetaEstado(recurso.estado)}.`, 409);
       }
       const conflicto = await tx.reservaRecurso.findFirst({
         where: {

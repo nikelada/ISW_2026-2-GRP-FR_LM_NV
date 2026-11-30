@@ -8,11 +8,10 @@ import Vacio from '../components/ui/Vacio.jsx';
 import { useFetch } from '../hooks/useFetch.js';
 import * as operacionesService from '../services/operacionesService.js';
 import * as ubicacionesService from '../services/ubicacionesService.js';
+import { etiquetaValor } from '../utils/etiquetas.js';
 
 const RECURSO_VACIO = { nombre: '', tipo: 'espacio', categoria: '', ubicacion: '', estado: 'disponible' };
 const ESTADOS_RECURSO = ['disponible', 'en_uso', 'mantencion', 'fuera_servicio'];
-const etiqueta = (texto = '') => texto.replaceAll('_', ' ');
-
 function agruparReservasEspacio(reservas = []) {
   const grupos = new Map();
   for (const reserva of reservas) {
@@ -233,7 +232,7 @@ export default function UbicacionesPage() {
             </Campo>
             <Campo etiqueta="Estado">
               <select value={recursoForm.estado} onChange={(e) => setRecursoForm({ ...recursoForm, estado: e.target.value })}>
-                {ESTADOS_RECURSO.map((estado) => <option key={estado} value={estado}>{etiqueta(estado)}</option>)}
+                {ESTADOS_RECURSO.map((estado) => <option key={estado} value={estado}>{etiquetaValor(estado)}</option>)}
               </select>
             </Campo>
             <div className="flex gap-2 md:col-span-2">
@@ -256,9 +255,9 @@ export default function UbicacionesPage() {
                     {recursosFetch.datos.map((recurso) => (
                       <tr key={recurso.id} className="border-b border-stone-100">
                         <td className="p-2 font-semibold">{recurso.nombre}</td>
-                        <td className="p-2">{recurso.categoria}</td>
+                        <td className="p-2">{etiquetaValor(recurso.categoria)}</td>
                         <td className="p-2">{recurso.ubicacion || 'Sin ubicación'}</td>
-                        <td className="p-2">{etiqueta(recurso.estado)}</td>
+                        <td className="p-2">{etiquetaValor(recurso.estado)}</td>
                         <td className="p-2 text-right">
                           <Boton variante="enlace" onClick={() => {
                             setRecursoEditando(recurso.id);
@@ -343,7 +342,7 @@ export default function UbicacionesPage() {
                   <li key={recurso.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-stone-200 p-3 text-sm">
                     <span>
                       <strong>{recurso.nombre}</strong>
-                      <span className="block text-stone-500">{recurso.categoria} · {recurso.ubicacion || 'Ubicación no registrada'}</span>
+                      <span className="block text-stone-500">{etiquetaValor(recurso.categoria)} · {recurso.ubicacion || 'Ubicación no registrada'}</span>
                       {recurso.motivo && <span className="block text-amber-800">{recurso.motivo}</span>}
                     </span>
                     <span className={recurso.disponible ? 'font-semibold text-teal-800' : 'font-semibold text-stone-500'}>{recurso.disponible ? 'Disponible' : 'No disponible'}</span>
