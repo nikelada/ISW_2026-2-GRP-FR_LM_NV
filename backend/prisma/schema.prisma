@@ -164,6 +164,8 @@ model Inventario {
   reservas           ReservaInventario[]
   tiposEvento        TipoEventoInventario[]
   servicios          ServicioInventario[]
+  preciosExtra       PrecioExtra[]
+  cambiosPrecioExtra CambioPrecioExtra[]
   createdAt          DateTime            @default(now()) @db.Timestamp(6)
   updatedAt          DateTime            @updatedAt @db.Timestamp(6)
 
@@ -271,9 +273,28 @@ model VersionServicio {
   vigenciaHasta  DateTime?             @db.Date
   solicitudes    SolicitudServicio[]
   cotizaciones   DetalleCotizacion[]
+  // precio de cada unidad extra de los objetos del servicio
+  preciosExtra   PrecioExtra[]
 
   @@index([servicioId, estado])
   @@map("versiones_servicio")
+}
+
+// Precio de una unidad extra de un objeto que incluye el servicio (RF-06 y RF-07). Es parte de la versión
+// de precio, así que solo cambia con un cambio de precio aprobado por Gerencia
+model PrecioExtra {
+  id                Int               @id @default(autoincrement())
+  versionServicioId Int
+  versionServicio   VersionServicio   @relation(fields: [versionServicioId], references: [id], onDelete: Restrict)
+  inventarioId      Int
+  inventario        Inventario        @relation(fields: [inventarioId], references: [id], onDelete: Restrict)
+  tipoPrecio        TipoPrecio
+  precio            Int
+  cotizaciones      ExtraCotizacion[]
+
+  @@unique([versionServicioId, inventarioId])
+  @@index([inventarioId])
+  @@map("precios_extra")
 }
 
 // Nuevo precio o modalidad solicitado por Producción y Comercial.
@@ -284,10 +305,26 @@ model CambioServicio {
   tipoPrecioNuevo      TipoPrecio
   precioNuevo          Int
   estado               EstadoCambioServicio @default(pendiente)
+  // precios extra que cambia o agrega; los demás se copian de la versión vigente al aprobar
+  preciosExtra         CambioPrecioExtra[]
 
   @@index([servicioId])
   @@index([estado])
   @@map("cambios_servicio")
+}
+
+// Precio extra propuesto en un cambio de precio; al aprobarlo pasa a la versión nueva
+model CambioPrecioExtra {
+  cambioServicioId Int
+  cambioServicio   CambioServicio @relation(fields: [cambioServicioId], references: [id], onDelete: Cascade)
+  inventarioId     Int
+  inventario       Inventario     @relation(fields: [inventarioId], references: [id], onDelete: Restrict)
+  tipoPrecio       TipoPrecio
+  precio           Int
+
+  @@id([cambioServicioId, inventarioId])
+  @@index([inventarioId])
+  @@map("cambios_precio_extra")
 }
 
 // Relación explícita entre las solicitudes y los servicios seleccionados.
@@ -375,11 +412,28 @@ model DetalleCotizacion {
   servicio          Servicio        @relation(fields: [servicioId], references: [id], onDelete: Restrict)
   versionServicioId Int
   versionServicio   VersionServicio @relation(fields: [versionServicioId], references: [id], onDelete: Restrict)
+  // unidades extra de los objetos del servicio
+  extras            ExtraCotizacion[]
 
   @@unique([cotizacionId, servicioId])
   @@index([servicioId])
   @@index([versionServicioId])
   @@map("detalles_cotizacion")
+}
+
+// Unidades extra de un objeto en una línea de la cotización (RF-07), cobradas con el precio extra de la
+// versión que se cotizó: fijo = precio × cantidad; por hora = precio × cantidad × horas del evento
+model ExtraCotizacion {
+  id            Int               @id @default(autoincrement())
+  detalleId     Int
+  detalle       DetalleCotizacion @relation(fields: [detalleId], references: [id], onDelete: Cascade)
+  precioExtraId Int
+  precioExtra   PrecioExtra       @relation(fields: [precioExtraId], references: [id], onDelete: Restrict)
+  cantidad      Int
+
+  @@unique([detalleId, precioExtraId])
+  @@index([precioExtraId])
+  @@map("extras_cotizacion")
 }
 
 // Abono que paga el cliente por una cotización aceptada (RF-08); no es un pago de PagoEvento
