@@ -279,6 +279,25 @@ async function crearCambios(solicitudId, cambios) {
   }
 }
 
+// Cotización ya revisada por Gerencia
+async function crearCotizacion(solicitud, servicios, datos) {
+  const minutos = (solicitud.horaFin - solicitud.horaInicio) / 60000;
+  const horasEvento = Math.floor(minutos / 60) + (minutos % 60 >= 30 ? 1 : 0);
+  let total = 0;
+  for (const { versiones: [{ tipoPrecio, precio }] } of servicios) total += tipoPrecio === 'por_hora' ? precio * horasEvento : precio;
+  await prisma.cotizacion.create({
+    data: {
+      solicitudId: solicitud.id,
+      total,
+      horasEvento,
+      revisadoPor: USUARIO_GERENCIA,
+      revisadoEn: new Date(),
+      ...datos,
+      detalles: { create: servicios.map(referenciaServicio) }
+    }
+  });
+}
+
 async function main() {
   if (argumentosDesconocidos.length > 0) {
     throw new Error(`Opcion no reconocida: ${argumentosDesconocidos[0]}`);
@@ -311,7 +330,10 @@ async function main() {
     { rut: '16234871-K', nombre: 'Camila Rojas', telefono: '+56 9 8123 4567', correo: 'camila.rojas@example.com' },
     { rut: '18456239-1', nombre: 'Tomás Herrera', telefono: '+56 9 7234 5678', correo: 'tomas.herrera@example.com' },
     { rut: '19872345-2', nombre: 'Valentina Muñoz', telefono: '+56 9 6345 6789', correo: 'valentina.munoz@example.com' },
-    { rut: '15678432-K', nombre: 'Diego Fuentes', telefono: '+56 9 5456 7890', correo: 'diego.fuentes@example.com' }
+    { rut: '15678432-K', nombre: 'Diego Fuentes', telefono: '+56 9 5456 7890', correo: 'diego.fuentes@example.com' },
+    { rut: '17254890-3', nombre: 'Javiera Contreras', telefono: '+56 9 6123 8890', correo: 'javiera.contreras@example.com' },
+    { rut: '16582304-4', nombre: 'Ignacio Sepúlveda', telefono: '+56 9 7441 0236', correo: 'ignacio.sepulveda@example.com' },
+    { rut: '18903417-2', nombre: 'Marcela Pinto', telefono: '+56 42 221 7788', correo: 'marcela.pinto@example.com' }
   ];
 
   const clientes = new Map();
@@ -521,8 +543,9 @@ async function main() {
       lugar: 'Casona Las Acacias',
       requerimientosTecnicos: 'Iluminación ambiental para jardín y punto eléctrico para DJ.',
       estado: 'registrada',
-      fechaHabilitada: false,
-      servicios: [servicios.get('catering')]
+      fechaHabilitada: true,
+      servicios: [servicios.get('catering')],
+      cotizacion: { estado: 'rechazada', motivosRechazo: ['precio'], detalleRechazo: 'El presupuesto era menor.' }
     },
     {
       clienteCorreo: 'diego.fuentes@example.com',
@@ -536,6 +559,47 @@ async function main() {
       estado: 'pendiente',
       fechaHabilitada: false,
       servicios: [servicios.get('karaoke')]
+    },
+    {
+      clienteCorreo: 'javiera.contreras@example.com',
+      fecha: enDias(18),
+      horaInicio: hora('20:00'),
+      horaFin: hora('23:45'),
+      tipoEvento: 'Aniversario de empresa',
+      cantidadPersonas: 85,
+      lugar: 'Gimnasio de la empresa',
+      requerimientosTecnicos: 'Proyector y 2 micrófonos',
+      estado: 'registrada',
+      fechaHabilitada: true,
+      servicios: [servicios.get('catering'), servicios.get('sonido')],
+      cotizacion: { estado: 'enviada' }
+    },
+    {
+      clienteCorreo: 'ignacio.sepulveda@example.com',
+      fecha: enDias(26),
+      horaInicio: hora('11:30'),
+      horaFin: hora('13:30'),
+      tipoEvento: 'Lanzamiento de producto',
+      cantidadPersonas: 35,
+      lugar: 'Tienda del centro',
+      requerimientosTecnicos: 'Solo parlantes',
+      estado: 'registrada',
+      fechaHabilitada: true,
+      servicios: [servicios.get('sonido')],
+      cotizacion: { estado: 'sin_respuesta', motivosRechazo: ['no_respondio'] }
+    },
+    {
+      clienteCorreo: 'marcela.pinto@example.com',
+      fecha: enDias(40),
+      horaInicio: null,
+      horaFin: null,
+      tipoEvento: 'Cumpleaños',
+      cantidadPersonas: null,
+      lugar: 'En su casa',
+      requerimientosTecnicos: null,
+      estado: 'pendiente',
+      fechaHabilitada: false,
+      servicios: []
     }
   ];
 
@@ -549,12 +613,13 @@ async function main() {
       continue;
     }
 
-    const { clienteCorreo, servicios: _servicios, cambios = [], ...datosSolicitud } = datos;
+    const { clienteCorreo, servicios: _servicios, cambios = [], cotizacion, ...datosSolicitud } = datos;
     const solicitud = await crearSolicitudConServicios(
       { ...datosSolicitud, clienteId: cliente.id },
       datos.servicios
     );
     await crearCambios(solicitud.id, cambios);
+    if (cotizacion) await crearCotizacion(solicitud, datos.servicios, cotizacion);
     firmasExistentes.add(firma);
     solicitudesCreadas += 1;
     cambiosCreados += cambios.length;
