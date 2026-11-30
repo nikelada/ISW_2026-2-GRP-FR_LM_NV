@@ -44,13 +44,13 @@ async function obtenerCotizacion(cotizacionId) {
   return aRespuesta(cotizacion);
 }
 
-// RF-08: registra un abono de una cotización aceptada. La fecha va entre el día de la aceptación y hoy,
-// y el monto no puede superar el saldo pendiente. Mientras el evento no esté confirmado, cada abono revisa
-// que su fecha no haya llegado y que no choque con otro evento confirmado. El abono no confirma el evento:
-// eso lo hace Producción y Comercial con confirmarEvento (RF-09)
+// RF-08: registra un abono de una cotización aceptada cuyo contrato ya está firmado (RF-09). La fecha va
+// entre el día de la aceptación y hoy, y el monto no puede superar el saldo pendiente. Mientras el evento no
+// esté confirmado, cada abono revisa que su fecha no haya llegado y que no choque con otro evento confirmado,
+// y el abono con el que lo pagado llega al 50% confirma el evento (contrato firmado + 50% = confirmado)
 export async function registrar({ cotizacionId, monto, fecha }) {
   const fechaPago = aFecha(fecha);
-  await prisma.$transaction(async (transaction) => {
+  const eventoConfirmado = await prisma.$transaction(async (transaction) => {
     const cotizacion = await transaction.cotizacion.findUnique({
       where: { id: cotizacionId },
       include: { abonos: { select: { monto: true } }, solicitud: { select: { estado: true, fecha: true, horaInicio: true, horaFin: true } } }
@@ -60,6 +60,7 @@ export async function registrar({ cotizacionId, monto, fecha }) {
     if (cotizacion.solicitud.estado === 'pendiente') {
       throw conflicto('La solicitud tiene datos pendientes; complétala antes de registrar abonos.');
     }
+    if (!cotizacion.contratoFirmadoEn) throw conflicto('Primero registra que el cliente firmó el contrato.');
     if (fechaPago > fechaActual()) throw conflicto('La fecha del abono no puede ser posterior a hoy.');
     if (cotizacion.aceptadaEn && fechaPago < cotizacion.aceptadaEn) {
       throw conflicto(`La fecha del abono no puede ser anterior a la aceptación de la cotización (${fechaDDMMAAAA(cotizacion.aceptadaEn)}).`);
@@ -77,8 +78,17 @@ export async function registrar({ cotizacionId, monto, fecha }) {
     }
 
     await transaction.abonoCliente.create({ data: { cotizacionId, monto, fecha: fechaPago } });
+    return confirmarSiCorresponde(transaction, cotizacion, abonoActual + monto);
   });
-  return obtenerCotizacion(cotizacionId);
+  return { ...(await obtenerCotizacion(cotizacionId)), eventoConfirmado };
+}
+
+// RF-09: con el contrato firmado y lo pagado en el 50% o más, la solicitud pasa a confirmado. La fecha del
+// evento ya se revisó antes de llamarla. Devuelve si la confirmó
+async function confirmarSiCorresponde(transaction, cotizacion, pagado) {
+  if (cotizacion.solicitud.estado === 'confirmado' || pagado < Math.ceil(cotizacion.total / 2)) return false;
+  await transaction.solicitud.update({ where: { id: cotizacion.solicitudId }, data: { estado: 'confirmado' } });
+  return true;
 }
 
 // Que la fecha del evento no haya llegado y que no choque con otro evento confirmado (RF-03)
@@ -148,6 +158,7 @@ export async function enviarContrato(cotizacionId) {
       estado: true,
       total: true,
       aceptadaEn: true,
+      contratoFirmadoEn: true,
       solicitud: {
         select: {
           codigo: true,
@@ -169,7 +180,7 @@ export async function enviarContrato(cotizacionId) {
   if (!cotizacion) throw Object.assign(new Error('Cotización no encontrada.'), { status: 404 });
   if (cotizacion.estado !== 'aceptada') throw conflicto('Solo se envía el contrato de cotizaciones aceptadas por el cliente.');
   const { solicitud } = cotizacion;
-  if (solicitud.estado === 'confirmado') throw conflicto('El evento ya está confirmado: el contrato ya está firmado.');
+  if (cotizacion.contratoFirmadoEn || solicitud.estado === 'confirmado') throw conflicto('El contrato ya está firmado.');
   if (!solicitud.cliente.correo) throw conflicto('El cliente no tiene un correo registrado.');
 
   // Dos pagos: el abono inicial (la mitad, redondeada hacia arriba) y el resto
@@ -201,21 +212,20 @@ export async function enviarContrato(cotizacionId) {
   return { cotizacion: await obtenerCotizacion(cotizacionId), correo: solicitud.cliente.correo };
 }
 
-// RF-09: Producción y Comercial confirma el evento registrando cuándo firmó el cliente el contrato (lo firma
-// respondiendo el correo del contrato, así que este debe haberse enviado). Exige que la cotización esté
-// aceptada y que lo pagado llegue al 50% del total, y revisa que la fecha del evento no haya llegado ni
-// choque con otro evento confirmado
-export async function confirmarEvento(cotizacionId, { fechaFirma }) {
+// RF-09: Producción y Comercial registra que el cliente firmó el contrato (lo firma respondiendo el correo del
+// contrato con el comprobante del abono inicial, así que este debe haberse enviado). Desde ahí se pueden
+// registrar abonos. Si ya había abonos que llegan al 50% (registrados antes de este paso), confirma el evento
+export async function firmarContrato(cotizacionId, { fechaFirma }) {
   const fecha = aFecha(fechaFirma);
-  await prisma.$transaction(async (transaction) => {
+  const eventoConfirmado = await prisma.$transaction(async (transaction) => {
     const cotizacion = await transaction.cotizacion.findUnique({
       where: { id: cotizacionId },
       include: { abonos: { select: { monto: true } }, solicitud: { select: { estado: true, fecha: true, horaInicio: true, horaFin: true } } }
     });
     if (!cotizacion) throw Object.assign(new Error('Cotización no encontrada.'), { status: 404 });
-    if (cotizacion.estado !== 'aceptada') throw conflicto('Solo se puede confirmar el evento de una cotización aceptada por el cliente.');
-    if (cotizacion.solicitud.estado === 'confirmado') throw conflicto('El evento ya está confirmado.');
-    if (cotizacion.solicitud.estado === 'pendiente') throw conflicto('La solicitud tiene datos pendientes; complétala antes de confirmar el evento.');
+    if (cotizacion.estado !== 'aceptada') throw conflicto('Solo se registra el contrato firmado de una cotización aceptada por el cliente.');
+    if (cotizacion.contratoFirmadoEn) throw conflicto('El contrato ya está firmado.');
+    if (cotizacion.solicitud.estado === 'pendiente') throw conflicto('La solicitud tiene datos pendientes; complétala antes de registrar el contrato.');
     if (!cotizacion.contratoEnviadoEn) throw conflicto('Primero envía el contrato al cliente: lo firma respondiendo ese correo.');
     if (fecha > fechaActual()) throw conflicto('La fecha de firma no puede ser posterior a hoy.', { errores: { fechaFirma: 'Usa hoy o una fecha anterior.' } });
     if (cotizacion.aceptadaEn && fecha < cotizacion.aceptadaEn) {
@@ -223,12 +233,10 @@ export async function confirmarEvento(cotizacionId, { fechaFirma }) {
         errores: { fechaFirma: 'Revisa la fecha.' }
       });
     }
-    const falta = Math.ceil(cotizacion.total / 2) - sumar(cotizacion.abonos);
-    if (falta > 0) throw conflicto(`Para confirmar, lo pagado debe llegar al 50% del total: faltan ${formatoPrecio.format(falta)}.`);
-    await asegurarFechaDisponible(cotizacion, 'No se puede confirmar el evento: su fecha ya llegó o pasó.');
+    await asegurarFechaDisponible(cotizacion, 'No se puede registrar el contrato: la fecha del evento ya llegó o pasó.');
 
     await transaction.cotizacion.update({ where: { id: cotizacionId }, data: { contratoFirmadoEn: fecha } });
-    await transaction.solicitud.update({ where: { id: cotizacion.solicitudId }, data: { estado: 'confirmado' } });
+    return confirmarSiCorresponde(transaction, cotizacion, sumar(cotizacion.abonos));
   });
-  return obtenerCotizacion(cotizacionId);
+  return { ...(await obtenerCotizacion(cotizacionId)), eventoConfirmado };
 }

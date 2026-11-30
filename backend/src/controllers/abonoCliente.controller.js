@@ -32,9 +32,9 @@ export async function enviarContrato(req, res, next) {
   }
 }
 
-export async function confirmarEvento(req, res, next) {
+export async function firmarContrato(req, res, next) {
   try {
-    res.json(await abonoClienteService.confirmarEvento(req.params.id, req.body));
+    res.json(await abonoClienteService.firmarContrato(req.params.id, req.body));
   } catch (error) {
     next(error);
   }
