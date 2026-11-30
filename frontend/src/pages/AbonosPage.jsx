@@ -29,14 +29,38 @@ function hoy() {
   return `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, '0')}-${String(ahora.getDate()).padStart(2, '0')}`;
 }
 
+// Fecha local (AAAA-MM-DD) de un instante
+const fechaLocal = (valor) => {
+  const f = new Date(valor);
+  return `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}-${String(f.getDate()).padStart(2, '0')}`;
+};
+
+// Día en que se confirmó el evento, deducido de lo guardado (sin migración): el más tardío entre la firma del
+// contrato y el registro del abono con el que lo pagado llegó al 50%. null si no se puede saber (p. ej. datos
+// de prueba confirmados sin firma ni abonos)
+function fechaConfirmacion(c) {
+  const mitad = Math.ceil(c.abonoMinimo);
+  let pagado = 0;
+  const alCincuenta = [...c.abonos].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt) || a.id - b.id)
+    .find((abono) => (pagado += abono.monto) >= mitad);
+  if (!alCincuenta || !c.contratoFirmadoEn) return null;
+  const firma = c.contratoFirmadoEn.slice(0, 10);
+  const abono = fechaLocal(alCincuenta.createdAt);
+  return firma > abono ? firma : abono;
+}
+
 // Estado actual de la cotización aceptada en el proceso de pago (RF-08 y RF-09), calculado con lo que ya se
-// guarda: contrato enviado o firmado, evento confirmado, lo pagado y la fecha límite del pago final
+// guarda: contrato enviado o firmado, evento confirmado, lo pagado y la fecha límite del pago final.
+// Pasada la fecha límite: "atrasado" solo si el evento ya estaba confirmado en esa fecha; si se confirmó
+// después (con menos de dos semanas de anticipación), el pago final queda "pendiente"
 function estadoAbonos(c) {
   if (c.saldoPendiente <= 0) return { texto: 'Pagado', color: 'verde' };
   if (c.solicitud.estado === 'confirmado') {
-    return c.fechaPagoFinal && hoy() > c.fechaPagoFinal
+    if (!c.fechaPagoFinal || hoy() <= c.fechaPagoFinal) return { texto: 'Confirmado · falta pago final', color: 'azul' };
+    const confirmado = fechaConfirmacion(c);
+    return confirmado && confirmado <= c.fechaPagoFinal
       ? { texto: 'Pago final atrasado', color: 'rojo' }
-      : { texto: 'Confirmado · falta pago final', color: 'azul' };
+      : { texto: 'Pago final pendiente', color: 'amarillo' };
   }
   if (c.contratoFirmadoEn) return { texto: 'Contrato firmado · falta 50%', color: 'amarillo' };
   if (c.contratoEnviadoEn) return { texto: 'Contrato enviado', color: 'azul' };
