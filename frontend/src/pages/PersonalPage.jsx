@@ -61,6 +61,9 @@ export default function PersonalPage({ user }) {
         titulo="Personal eventual"
         descripcion="Asigna personal y contactos guardados a eventos confirmados."
       />
+      <p className="mb-4 text-sm text-stone-600">
+        El personal asignado se guarda como contacto futuro solo cuando Gerencia aprueba el cierre con evaluación conforme.
+      </p>
 
       {aviso && <Aviso tipo={aviso.tipo} className="mb-4"><p>{aviso.texto}</p></Aviso>}
       {eventosFetch.error && <Aviso tipo="error" className="mb-4">{eventosFetch.error}</Aviso>}
