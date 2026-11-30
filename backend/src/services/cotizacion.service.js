@@ -1,6 +1,6 @@
 import { prisma } from '../config/prisma.js';
 import { fechaActual } from '../utils/fecha.js';
-import { INCLUIR_CON_INVENTARIO, INCLUIR_OBJETOS, aObjeto } from './servicio.service.js';
+import { INCLUIR_CON_INVENTARIO, INCLUIR_OBJETOS, aObjeto, nombreObjeto } from './servicio.service.js';
 import * as solicitudService from './solicitud.service.js';
 import { textoFecha, textoHora } from './solicitud.service.js';
 import { avisarCotizacion } from './avisoCliente.service.js';
@@ -183,10 +183,10 @@ export async function listarPorCotizar() {
         revisadoPor: conModificaciones.revisadoPor,
         revisadoEn: conModificaciones.revisadoEn,
         servicios: conModificaciones.detalles.map(({ servicio: { id, nombre } }) => ({ id, nombre })),
-        // unidades extra que tenía, para partir de ellas al corregirla
-        extras: conModificaciones.detalles.flatMap(({ servicio, extras }) => extras.map(({ cantidad, objetoVersion }) => ({
-          servicioId: servicio.id, inventarioId: objetoVersion.inventarioId, cantidad
-        }))),
+        // unidades extra que tenía, para partir de ellas al corregirla (sin las de objetos eliminados del inventario)
+        extras: conModificaciones.detalles.flatMap(({ servicio, extras }) => extras
+          .filter(({ objetoVersion }) => objetoVersion.inventarioId)
+          .map(({ cantidad, objetoVersion }) => ({ servicioId: servicio.id, inventarioId: objetoVersion.inventarioId, cantidad }))),
         cambiosDePrecio: conModificaciones.detalles
           .filter(({ servicio, versionServicio }) => servicio.versiones[0] && servicio.versiones[0].id !== versionServicio.id)
           .map(({ servicio, versionServicio }) => textoCambioDePrecio(servicio.nombre, versionServicio, servicio.versiones[0]))
@@ -222,7 +222,8 @@ async function obtenerServiciosCotizables(ids) {
 // Unidades extra de cada servicio, con el precio extra de su versión vigente. Cada extra tiene que ser
 // de un servicio cotizado y de un objeto que ese servicio incluye y que tiene precio extra. Entre lo que
 // incluyen los servicios y los extras, de cada objeto no se pueden pedir más unidades que su stock
-// (es solo un tope: la disponibilidad para la fecha se revisa al reservar)
+// (es solo un tope: la disponibilidad para la fecha se revisa al reservar). Los objetos eliminados del
+// inventario no tienen stock que revisar ni se pueden pedir como extra
 function armarExtras(servicios, extras, horasEvento) {
   const error = (texto) => Object.assign(new Error('Revisa los datos de la cotización.'), {
     status: 400, detalles: { errores: { extras: texto } }
@@ -235,14 +236,16 @@ function armarExtras(servicios, extras, horasEvento) {
   };
 
   for (const servicio of servicios) {
-    for (const { inventarioId, cantidad, inventario } of servicio.versiones[0].objetos) sumar(inventarioId, inventario, cantidad);
+    for (const { inventarioId, cantidad, inventario } of servicio.versiones[0].objetos) {
+      if (inventarioId) sumar(inventarioId, inventario, cantidad);
+    }
   }
   for (const { servicioId, inventarioId, cantidad } of extras) {
     const servicio = servicios.find((s) => s.id === servicioId);
     if (!servicio) throw error('Los extras tienen que ser de un servicio de la cotización.');
-    const objeto = servicio.versiones[0].objetos.find((o) => o.inventarioId === inventarioId);
+    const objeto = servicio.versiones[0].objetos.find((o) => o.inventarioId && o.inventarioId === inventarioId);
     if (!objeto?.tipoPrecioExtra) throw error(`El servicio «${servicio.nombre}» no permite agregar extras de ese objeto.`);
-    porServicio.get(servicioId).push(lineaExtra(objeto, objeto.inventario.nombre, cantidad, horasEvento));
+    porServicio.get(servicioId).push(lineaExtra(objeto, nombreObjeto(objeto), cantidad, horasEvento));
     sumar(inventarioId, objeto.inventario, cantidad);
   }
 
@@ -319,7 +322,7 @@ export function aRespuesta(cotizacion) {
       servicio,
       versionServicio,
       horasEvento,
-      extras.map(({ objetoVersion, cantidad }) => lineaExtra(objetoVersion, objetoVersion.inventario.nombre, cantidad, horasEvento))
+      extras.map(({ objetoVersion, cantidad }) => lineaExtra(objetoVersion, nombreObjeto(objetoVersion), cantidad, horasEvento))
     )),
     // día en que el cliente la aceptó (AAAA-MM-DD), o null
     aceptadaEn: textoFecha(aceptadaEn)

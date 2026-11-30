@@ -109,23 +109,25 @@ export async function aprobar(id, usuario) {
     const versionActiva = await transaction.versionServicio.findFirst({
       where: { servicioId: cambio.servicioId, estado: 'activo' },
       orderBy: { vigenciaDesde: 'desc' },
-      include: { objetos: true }
+      include: { objetos: { include: { inventario: { select: { nombre: true } } } } }
     });
     if (!versionActiva) {
       throw Object.assign(new Error('El servicio no tiene una versión de precio activa.'), { status: 409 });
     }
 
-    // La versión nueva incluye lo mismo que la vigente; el cambio reemplaza o agrega precios extra
-    // (si un objeto se quitó del servicio después de pedir el cambio, su precio extra se ignora)
+    // La versión nueva incluye lo mismo que la vigente (menos los objetos eliminados del inventario); el cambio
+    // reemplaza o agrega precios extra (si un objeto se quitó del servicio después de pedir el cambio, su
+    // precio extra se ignora)
     const propuestos = new Map(cambio.preciosExtra.map((extra) => [extra.inventarioId, extra]));
     const nueva = await servicioService.crearVersion(transaction, versionActiva, {
       tipoPrecio: cambio.tipoPrecioNuevo,
       precio: cambio.precioNuevo,
-      objetos: versionActiva.objetos.map(({ inventarioId, cantidad, tipoPrecioExtra, precioExtra }) => ({
-        inventarioId,
-        cantidad,
-        tipoPrecioExtra: propuestos.get(inventarioId)?.tipoPrecio ?? tipoPrecioExtra,
-        precioExtra: propuestos.get(inventarioId)?.precio ?? precioExtra
+      objetos: versionActiva.objetos.filter((objeto) => objeto.inventarioId).map((objeto) => ({
+        inventarioId: objeto.inventarioId,
+        nombre: servicioService.nombreObjeto(objeto),
+        cantidad: objeto.cantidad,
+        tipoPrecioExtra: propuestos.get(objeto.inventarioId)?.tipoPrecio ?? objeto.tipoPrecioExtra,
+        precioExtra: propuestos.get(objeto.inventarioId)?.precio ?? objeto.precioExtra
       }))
     });
 

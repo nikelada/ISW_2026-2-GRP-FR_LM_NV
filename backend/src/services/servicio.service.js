@@ -11,11 +11,15 @@ export const INCLUIR_SERVICIO = {
   }
 };
 
-// Los objetos de una versión, con los datos del inventario que se muestran
+// Los objetos de una versión, con los datos del inventario que se muestran (inventario es null si el objeto
+// se eliminó del inventario: la versión lo conserva con su nombre)
 export const INCLUIR_OBJETOS = {
   include: { inventario: { select: { nombre: true, categoria: true, stock: true, reutilizable: true } } },
-  orderBy: { inventario: { nombre: 'asc' } }
+  orderBy: [{ nombre: 'asc' }, { id: 'asc' }]
 };
+
+// Nombre de un objeto de la versión: su copia o, en filas anteriores a la copia, el del inventario
+export const nombreObjeto = (objeto) => objeto.nombre ?? objeto.inventario?.nombre ?? 'Objeto eliminado';
 
 // El servicio con su versión activa y lo que incluye esa versión (objetos y precios extra).
 // Lo usan las pantallas de servicios, cambios de precio y cotizar; las solicitudes siguen usando INCLUIR_SERVICIO
@@ -24,12 +28,16 @@ export const INCLUIR_CON_INVENTARIO = {
   versiones: { ...INCLUIR_SERVICIO.versiones, include: { objetos: INCLUIR_OBJETOS } }
 };
 
-// Un objeto de la versión: lo incluido y el precio de cada unidad extra (null si no se ofrece como extra)
-export function aObjeto({ inventarioId, cantidad, tipoPrecioExtra, precioExtra, inventario }) {
+// Un objeto de la versión: lo incluido y el precio de cada unidad extra (null si no se ofrece como extra).
+// eliminado: el objeto ya no está en el inventario (no hay stock ni categoría, y no se puede pedir como extra)
+export function aObjeto(objeto) {
+  const { inventarioId, cantidad, tipoPrecioExtra, precioExtra, inventario } = objeto;
   return {
     inventarioId,
     cantidad,
     ...inventario,
+    nombre: nombreObjeto(objeto),
+    eliminado: !inventarioId,
     precioExtra: tipoPrecioExtra ? { tipoPrecio: tipoPrecioExtra, precio: precioExtra } : null
   };
 }
@@ -48,7 +56,7 @@ export function aRespuesta(servicio) {
 }
 
 // Reemplaza la versión vigente por una nueva desde hoy; la anterior queda inactiva y se conserva, porque
-// las cotizaciones guardan la versión que cotizaron. objetos: [{ inventarioId, cantidad, tipoPrecioExtra, precioExtra }]
+// las cotizaciones guardan la versión que cotizaron. objetos: [{ inventarioId, nombre, cantidad, tipoPrecioExtra, precioExtra }]
 export async function crearVersion(transaction, anterior, { tipoPrecio, precio, objetos }) {
   const hoy = fechaActual();
   await transaction.versionServicio.update({ where: { id: anterior.id }, data: { estado: 'inactivo', vigenciaHasta: hoy } });
@@ -96,7 +104,7 @@ async function asegurarTipoDisponible(tipoServicioId) {
   }
 }
 
-// Que cada objeto exista y no se pida más de lo que hay en stock
+// Que cada objeto exista y no se pida más de lo que hay en stock. Devuelve los objetos por id (para copiar su nombre)
 async function asegurarObjetos(items) {
   const objetos = await prisma.inventario.findMany({ where: { id: { in: items.map((item) => item.inventarioId) } } });
   const porId = new Map(objetos.map((objeto) => [objeto.id, objeto]));
@@ -109,6 +117,7 @@ async function asegurarObjetos(items) {
       throw Object.assign(new Error('Revisa los datos del servicio.'), { status: 400, detalles: { errores: { items: error } } });
     }
   }
+  return porId;
 }
 
 // Un servicio nuevo queda vigente al crearlo (RF-06): su primera versión trae el precio, lo que incluye
@@ -116,10 +125,11 @@ async function asegurarObjetos(items) {
 export async function crear(datos) {
   await asegurarTipoDisponible(datos.tipoServicioId);
   const { tipoPrecio, precio, items, ...datosServicio } = datos;
-  await asegurarObjetos(items);
+  const inventario = await asegurarObjetos(items);
 
   const objetos = items.map(({ inventarioId, cantidad, precioExtra }) => ({
     inventarioId,
+    nombre: inventario.get(inventarioId).nombre,
     cantidad,
     tipoPrecioExtra: precioExtra?.tipoPrecio ?? null,
     precioExtra: precioExtra?.precio ?? null
@@ -134,16 +144,21 @@ export async function crear(datos) {
   return aRespuesta(servicio);
 }
 
-const mismoContenido = (objetos, items) => objetos.length === items.length
-  && items.every(({ inventarioId, cantidad }) => objetos.some((o) => o.inventarioId === inventarioId && o.cantidad === cantidad));
+// Se comparan solo los objetos que siguen en el inventario: los eliminados no se pueden editar
+const mismoContenido = (objetos, items) => {
+  const vigentes = objetos.filter((o) => o.inventarioId);
+  return vigentes.length === items.length
+    && items.every(({ inventarioId, cantidad }) => vigentes.some((o) => o.inventarioId === inventarioId && o.cantidad === cantidad));
+};
 
 // Si vienen items y cambian lo que incluye el servicio, se crea una versión nueva con el mismo precio
 // (no pasa por Gerencia: es contenido, no precio). Los objetos que siguen conservan su precio extra; los
-// que se quitan lo pierden. Si no vienen items, o son los mismos, solo se actualizan los datos del servicio
+// que se quitan lo pierden, y los eliminados del inventario no pasan a la versión nueva. Si no vienen
+// items, o son los mismos, solo se actualizan los datos del servicio
 export async function actualizar(id, { items, ...datos }) {
   const actual = await obtenerModeloPorId(id);
   await asegurarTipoDisponible(datos.tipoServicioId);
-  if (items) await asegurarObjetos(items);
+  const inventario = items ? await asegurarObjetos(items) : null;
   const [version] = actual.versiones;
 
   const servicio = await prisma.$transaction(async (transaction) => {
@@ -155,6 +170,7 @@ export async function actualizar(id, { items, ...datos }) {
         precio: version.precio,
         objetos: items.map(({ inventarioId, cantidad }) => ({
           inventarioId,
+          nombre: inventario.get(inventarioId).nombre,
           cantidad,
           tipoPrecioExtra: anteriores.get(inventarioId)?.tipoPrecioExtra ?? null,
           precioExtra: anteriores.get(inventarioId)?.precioExtra ?? null
