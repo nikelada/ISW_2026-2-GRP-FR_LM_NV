@@ -1,5 +1,4 @@
 import { prisma } from '../config/prisma.js';
-import { fechaActual } from '../utils/fecha.js';
 import { devolverPorCambioDePrecio } from './cotizacion.service.js';
 import * as servicioService from './servicio.service.js';
 
@@ -110,31 +109,24 @@ export async function aprobar(id, usuario) {
     const versionActiva = await transaction.versionServicio.findFirst({
       where: { servicioId: cambio.servicioId, estado: 'activo' },
       orderBy: { vigenciaDesde: 'desc' },
-      include: { preciosExtra: true }
+      include: { objetos: true }
     });
     if (!versionActiva) {
       throw Object.assign(new Error('El servicio no tiene una versión de precio activa.'), { status: 409 });
     }
 
-    const hoy = fechaActual();
-    await transaction.versionServicio.update({
-      where: { id: versionActiva.id },
-      data: { estado: 'inactivo', vigenciaHasta: hoy }
-    });
-    const nueva = await transaction.versionServicio.create({
-      data: {
-        servicioId: cambio.servicioId,
-        tipoPrecio: cambio.tipoPrecioNuevo,
-        precio: cambio.precioNuevo,
-        estado: 'activo',
-        vigenciaDesde: hoy
-      }
-    });
-    // La versión nueva parte con los precios extra vigentes y el cambio reemplaza o agrega los suyos
-    const preciosExtra = new Map(versionActiva.preciosExtra.map(({ inventarioId, tipoPrecio, precio }) => [inventarioId, { tipoPrecio, precio }]));
-    for (const { inventarioId, tipoPrecio, precio } of cambio.preciosExtra) preciosExtra.set(inventarioId, { tipoPrecio, precio });
-    await transaction.precioExtra.createMany({
-      data: [...preciosExtra].map(([inventarioId, precioExtra]) => ({ ...precioExtra, inventarioId, versionServicioId: nueva.id }))
+    // La versión nueva incluye lo mismo que la vigente; el cambio reemplaza o agrega precios extra
+    // (si un objeto se quitó del servicio después de pedir el cambio, su precio extra se ignora)
+    const propuestos = new Map(cambio.preciosExtra.map((extra) => [extra.inventarioId, extra]));
+    const nueva = await servicioService.crearVersion(transaction, versionActiva, {
+      tipoPrecio: cambio.tipoPrecioNuevo,
+      precio: cambio.precioNuevo,
+      objetos: versionActiva.objetos.map(({ inventarioId, cantidad, tipoPrecioExtra, precioExtra }) => ({
+        inventarioId,
+        cantidad,
+        tipoPrecioExtra: propuestos.get(inventarioId)?.tipoPrecio ?? tipoPrecioExtra,
+        precioExtra: propuestos.get(inventarioId)?.precio ?? precioExtra
+      }))
     });
 
     const devueltas = await devolverPorCambioDePrecio(transaction, {

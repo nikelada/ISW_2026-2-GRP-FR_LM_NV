@@ -727,6 +727,9 @@ function ObjetosIncluidos({ filas, cambiarFilas, inventario, preciosExtra, error
     <fieldset className="grid gap-2">
       <legend className="mb-1 text-xs font-semibold text-stone-600">Incluye del inventario</legend>
       <p className="text-xs text-stone-500">Con cantidad 0 el objeto no viene incluido, pero se puede agregar como extra al cotizar.</p>
+      {preciosExtra && (
+        <p className="text-xs text-stone-500">Si cambias lo que incluye se crea una versión nueva del servicio; las cotizaciones ya hechas conservan lo que incluían.</p>
+      )}
       {filas.length ? (
         <ul className="grid gap-2" aria-label="Objetos incluidos">
           {filas.map((fila, indice) => {

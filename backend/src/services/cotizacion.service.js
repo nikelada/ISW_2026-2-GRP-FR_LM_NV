@@ -1,6 +1,6 @@
 import { prisma } from '../config/prisma.js';
 import { fechaActual } from '../utils/fecha.js';
-import { INCLUIR_CON_INVENTARIO } from './servicio.service.js';
+import { INCLUIR_CON_INVENTARIO, INCLUIR_OBJETOS, aObjeto } from './servicio.service.js';
 import * as solicitudService from './solicitud.service.js';
 import { textoFecha, textoHora } from './solicitud.service.js';
 
@@ -12,10 +12,10 @@ const TIPO_PRECIO_TEXTO = { fijo: 'fijo', por_hora: 'por hora' };
 
 // "Se modificó el precio vigente del servicio Sonido ($50.000 → $60.000)."
 // Si también cambió el tipo de cobro, se indica junto a cada precio: ($50.000 fijo → $15.000 por hora).
-// Si el precio del servicio no cambió, el cambio fue en sus precios extra.
+// Si el precio del servicio no cambió, la versión nueva cambió lo que incluye o sus precios extra.
 export function textoCambioDePrecio(nombre, anterior, nueva) {
   if (anterior.precio === nueva.precio && anterior.tipoPrecio === nueva.tipoPrecio) {
-    return `Se modificaron los precios extra del servicio ${nombre}.`;
+    return `Se actualizó lo que incluye o los precios extra del servicio ${nombre}.`;
   }
   const cambiaTipo = anterior.tipoPrecio !== nueva.tipoPrecio;
   const precio = (version) => `${formatoPrecio.format(version.precio)}${cambiaTipo ? ` ${TIPO_PRECIO_TEXTO[version.tipoPrecio]}` : ''}`;
@@ -40,10 +40,11 @@ export const INCLUIR_COTIZACION = {
   },
   detalles: {
     include: {
-      servicio: { select: { id: true, nombre: true, inventario: INCLUIR_CON_INVENTARIO.inventario } },
-      versionServicio: true,
+      servicio: { select: { id: true, nombre: true } },
+      // la versión cotizada, con lo que incluía
+      versionServicio: { include: { objetos: INCLUIR_OBJETOS } },
       extras: {
-        include: { precioExtra: { include: { inventario: { select: { nombre: true } } } } },
+        include: { objetoVersion: { include: { inventario: { select: { nombre: true } } } } },
         orderBy: { id: 'asc' }
       }
     },
@@ -64,10 +65,11 @@ export function horasDelEvento(horaInicio, horaFin) {
 // Fijo = precio; por hora = precio × horas del evento
 const cobro = ({ tipoPrecio, precio }, horasEvento) => (tipoPrecio === 'por_hora' ? precio * horasEvento : precio);
 
-// Una unidad extra se cobra igual que un servicio, por cada unidad
-function lineaExtra({ id, inventarioId, tipoPrecio, precio }, nombre, cantidad, horasEvento) {
+// Una unidad extra se cobra igual que un servicio, por cada unidad, con el precio extra del objeto en la versión
+function lineaExtra(objetoVersion, nombre, cantidad, horasEvento) {
+  const { id, inventarioId, tipoPrecioExtra: tipoPrecio, precioExtra: precio } = objetoVersion;
   return {
-    precioExtraId: id,
+    objetoVersionId: id,
     inventarioId,
     nombre,
     cantidad,
@@ -91,10 +93,8 @@ function lineaDetalle(servicio, version, horasEvento, extras = []) {
     vigenciaDesde: textoFecha(version.vigenciaDesde),
     ...(version.tipoPrecio === 'por_hora' && { horas: horasEvento }),
     subtotal: cobro(version, horasEvento),
-    // Pendiente: lo que incluye no tiene versiones, así que se muestra lo que incluye hoy
-    incluye: (servicio.inventario ?? []).map(({ inventarioId, cantidad, inventario }) => ({
-      inventarioId, nombre: inventario.nombre, cantidad, reutilizable: inventario.reutilizable
-    })),
+    // lo que incluye esa versión del servicio, sin costo
+    incluye: version.objetos.map(aObjeto),
     extras
   };
 }
@@ -149,7 +149,7 @@ export async function listarPorCotizar() {
           detalles: {
             select: {
               versionServicio: { select: { id: true, precio: true, tipoPrecio: true } },
-              extras: { select: { cantidad: true, precioExtra: { select: { inventarioId: true } } } },
+              extras: { select: { cantidad: true, objetoVersion: { select: { inventarioId: true } } } },
               servicio: {
                 select: {
                   id: true,
@@ -181,8 +181,8 @@ export async function listarPorCotizar() {
         revisadoEn: conModificaciones.revisadoEn,
         servicios: conModificaciones.detalles.map(({ servicio: { id, nombre } }) => ({ id, nombre })),
         // unidades extra que tenía, para partir de ellas al corregirla
-        extras: conModificaciones.detalles.flatMap(({ servicio, extras }) => extras.map(({ cantidad, precioExtra }) => ({
-          servicioId: servicio.id, inventarioId: precioExtra.inventarioId, cantidad
+        extras: conModificaciones.detalles.flatMap(({ servicio, extras }) => extras.map(({ cantidad, objetoVersion }) => ({
+          servicioId: servicio.id, inventarioId: objetoVersion.inventarioId, cantidad
         }))),
         cambiosDePrecio: conModificaciones.detalles
           .filter(({ servicio, versionServicio }) => servicio.versiones[0] && servicio.versiones[0].id !== versionServicio.id)
@@ -232,15 +232,14 @@ function armarExtras(servicios, extras, horasEvento) {
   };
 
   for (const servicio of servicios) {
-    for (const { inventarioId, cantidad, inventario } of servicio.inventario) sumar(inventarioId, inventario, cantidad);
+    for (const { inventarioId, cantidad, inventario } of servicio.versiones[0].objetos) sumar(inventarioId, inventario, cantidad);
   }
   for (const { servicioId, inventarioId, cantidad } of extras) {
     const servicio = servicios.find((s) => s.id === servicioId);
     if (!servicio) throw error('Los extras tienen que ser de un servicio de la cotización.');
-    const objeto = servicio.inventario.find((o) => o.inventarioId === inventarioId);
-    const precioExtra = servicio.versiones[0].preciosExtra.find((p) => p.inventarioId === inventarioId);
-    if (!objeto || !precioExtra) throw error(`El servicio «${servicio.nombre}» no permite agregar extras de ese objeto.`);
-    porServicio.get(servicioId).push(lineaExtra(precioExtra, objeto.inventario.nombre, cantidad, horasEvento));
+    const objeto = servicio.versiones[0].objetos.find((o) => o.inventarioId === inventarioId);
+    if (!objeto?.tipoPrecioExtra) throw error(`El servicio «${servicio.nombre}» no permite agregar extras de ese objeto.`);
+    porServicio.get(servicioId).push(lineaExtra(objeto, objeto.inventario.nombre, cantidad, horasEvento));
     sumar(inventarioId, objeto.inventario, cantidad);
   }
 
@@ -314,7 +313,7 @@ export function aRespuesta(cotizacion) {
       servicio,
       versionServicio,
       horasEvento,
-      extras.map(({ precioExtra, cantidad }) => lineaExtra(precioExtra, precioExtra.inventario.nombre, cantidad, horasEvento))
+      extras.map(({ objetoVersion, cantidad }) => lineaExtra(objetoVersion, objetoVersion.inventario.nombre, cantidad, horasEvento))
     )),
     // día en que el cliente la aceptó (AAAA-MM-DD), o null
     aceptadaEn: textoFecha(aceptadaEn)
@@ -419,7 +418,7 @@ export async function crear(datos) {
       create: calculo.detalles.map(({ servicioId, versionServicioId, extras }) => ({
         servicioId,
         versionServicioId,
-        extras: { create: extras.map(({ precioExtraId, cantidad }) => ({ precioExtraId, cantidad })) }
+        extras: { create: extras.map(({ objetoVersionId, cantidad }) => ({ objetoVersionId, cantidad })) }
       }))
     }
   };

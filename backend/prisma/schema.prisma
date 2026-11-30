@@ -128,19 +128,6 @@ model TipoEventoInventario {
   @@map("tipos_evento_inventario")
 }
 
-model ServicioInventario {
-  servicioId   Int
-  inventarioId Int
-  cantidad     Int
-  servicio     Servicio   @relation(fields: [servicioId], references: [id], onDelete: Cascade)
-  // FIXME: si se elimina un objeto incluido, eliminar() del inventario responde 500; falta decidir qué hacer
-  inventario   Inventario @relation(fields: [inventarioId], references: [id], onDelete: Restrict)
-
-  @@id([servicioId, inventarioId])
-  @@index([inventarioId])
-  @@map("servicios_inventario")
-}
-
 // Copia de lo que incluía el tipo al elegirlo
 model SolicitudInventario {
   id          Int       @id @default(autoincrement())
@@ -163,8 +150,7 @@ model Inventario {
   stockFueraServicio Int                 @default(0)
   reservas           ReservaInventario[]
   tiposEvento        TipoEventoInventario[]
-  servicios          ServicioInventario[]
-  preciosExtra       PrecioExtra[]
+  versionesServicio  ObjetoVersion[]
   cambiosPrecioExtra CambioPrecioExtra[]
   createdAt          DateTime            @default(now()) @db.Timestamp(6)
   updatedAt          DateTime            @updatedAt @db.Timestamp(6)
@@ -252,8 +238,6 @@ model Servicio {
   cambios        CambioServicio[]
   solicitudes    SolicitudServicio[]
   cotizaciones   DetalleCotizacion[]
-  // objetos del inventario que incluye este servicio
-  inventario     ServicioInventario[]
   createdAt      DateTime                @default(now()) @db.Timestamp(6)
   updatedAt      DateTime                @updatedAt @db.Timestamp(6)
 
@@ -273,28 +257,32 @@ model VersionServicio {
   vigenciaHasta  DateTime?             @db.Date
   solicitudes    SolicitudServicio[]
   cotizaciones   DetalleCotizacion[]
-  // precio de cada unidad extra de los objetos del servicio
-  preciosExtra   PrecioExtra[]
+  // lo que incluye el servicio en esta versión y el precio de cada unidad extra
+  objetos        ObjetoVersion[]
 
   @@index([servicioId, estado])
   @@map("versiones_servicio")
 }
 
-// Precio de una unidad extra de un objeto que incluye el servicio (RF-06 y RF-07). Es parte de la versión
-// de precio, así que solo cambia con un cambio de precio aprobado por Gerencia
-model PrecioExtra {
+// Un objeto del inventario en una versión del servicio (RF-06 y RF-07): cuántas unidades vienen incluidas
+// (sin costo) y, si se ofrece como extra, cuánto cuesta cada unidad extra, fijo o por hora (los dos campos
+// van juntos o ninguno). Cantidad 0: no viene incluido, solo se ofrece como extra.
+// Editar lo que incluye crea una versión nueva sin Gerencia; los precios extra cambian con un cambio de precio
+model ObjetoVersion {
   id                Int               @id @default(autoincrement())
   versionServicioId Int
   versionServicio   VersionServicio   @relation(fields: [versionServicioId], references: [id], onDelete: Restrict)
   inventarioId      Int
+  // FIXME: si se elimina un objeto que alguna versión incluye, eliminar() del inventario responde 500; falta decidir qué hacer
   inventario        Inventario        @relation(fields: [inventarioId], references: [id], onDelete: Restrict)
-  tipoPrecio        TipoPrecio
-  precio            Int
+  cantidad          Int
+  tipoPrecioExtra   TipoPrecio?
+  precioExtra       Int?
   cotizaciones      ExtraCotizacion[]
 
   @@unique([versionServicioId, inventarioId])
   @@index([inventarioId])
-  @@map("precios_extra")
+  @@map("objetos_version")
 }
 
 // Nuevo precio o modalidad solicitado por Producción y Comercial.
@@ -421,18 +409,18 @@ model DetalleCotizacion {
   @@map("detalles_cotizacion")
 }
 
-// Unidades extra de un objeto en una línea de la cotización (RF-07), cobradas con el precio extra de la
-// versión que se cotizó: fijo = precio × cantidad; por hora = precio × cantidad × horas del evento
+// Unidades extra de un objeto en una línea de la cotización (RF-07), cobradas con el precio extra que tenía
+// en la versión cotizada: fijo = precio × cantidad; por hora = precio × cantidad × horas del evento
 model ExtraCotizacion {
-  id            Int               @id @default(autoincrement())
-  detalleId     Int
-  detalle       DetalleCotizacion @relation(fields: [detalleId], references: [id], onDelete: Cascade)
-  precioExtraId Int
-  precioExtra   PrecioExtra       @relation(fields: [precioExtraId], references: [id], onDelete: Restrict)
-  cantidad      Int
+  id              Int               @id @default(autoincrement())
+  detalleId       Int
+  detalle         DetalleCotizacion @relation(fields: [detalleId], references: [id], onDelete: Cascade)
+  objetoVersionId Int
+  objetoVersion   ObjetoVersion     @relation(fields: [objetoVersionId], references: [id], onDelete: Restrict)
+  cantidad        Int
 
-  @@unique([detalleId, precioExtraId])
-  @@index([precioExtraId])
+  @@unique([detalleId, objetoVersionId])
+  @@index([objetoVersionId])
   @@map("extras_cotizacion")
 }
 
