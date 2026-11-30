@@ -1,6 +1,6 @@
 import { prisma } from '../config/prisma.js';
 import { fechaActual } from '../utils/fecha.js';
-import { INCLUIR_SERVICIO } from './servicio.service.js';
+import { INCLUIR_CON_INVENTARIO } from './servicio.service.js';
 import * as solicitudService from './solicitud.service.js';
 import { textoFecha, textoHora } from './solicitud.service.js';
 
@@ -12,7 +12,11 @@ const TIPO_PRECIO_TEXTO = { fijo: 'fijo', por_hora: 'por hora' };
 
 // "Se modificó el precio vigente del servicio Sonido ($50.000 → $60.000)."
 // Si también cambió el tipo de cobro, se indica junto a cada precio: ($50.000 fijo → $15.000 por hora).
+// Si el precio del servicio no cambió, el cambio fue en sus precios extra.
 export function textoCambioDePrecio(nombre, anterior, nueva) {
+  if (anterior.precio === nueva.precio && anterior.tipoPrecio === nueva.tipoPrecio) {
+    return `Se modificaron los precios extra del servicio ${nombre}.`;
+  }
   const cambiaTipo = anterior.tipoPrecio !== nueva.tipoPrecio;
   const precio = (version) => `${formatoPrecio.format(version.precio)}${cambiaTipo ? ` ${TIPO_PRECIO_TEXTO[version.tipoPrecio]}` : ''}`;
   return `Se modificó el precio vigente del servicio ${nombre} (${precio(anterior)} → ${precio(nueva)}).`;
@@ -35,7 +39,14 @@ export const INCLUIR_COTIZACION = {
     }
   },
   detalles: {
-    include: { servicio: { select: { id: true, nombre: true } }, versionServicio: true },
+    include: {
+      servicio: { select: { id: true, nombre: true, inventario: INCLUIR_CON_INVENTARIO.inventario } },
+      versionServicio: true,
+      extras: {
+        include: { precioExtra: { include: { inventario: { select: { nombre: true } } } } },
+        orderBy: { id: 'asc' }
+      }
+    },
     orderBy: { id: 'asc' }
   }
 };
@@ -50,9 +61,26 @@ export function horasDelEvento(horaInicio, horaFin) {
   return Math.floor(minutos / 60) + (minutos % 60 >= 30 ? 1 : 0);
 }
 
-// Una línea del detalle: fijo = precio; por hora = precio × horas del evento
-function lineaDetalle(servicio, version, horasEvento) {
-  const porHora = version.tipoPrecio === 'por_hora';
+// Fijo = precio; por hora = precio × horas del evento
+const cobro = ({ tipoPrecio, precio }, horasEvento) => (tipoPrecio === 'por_hora' ? precio * horasEvento : precio);
+
+// Una unidad extra se cobra igual que un servicio, por cada unidad
+function lineaExtra({ id, inventarioId, tipoPrecio, precio }, nombre, cantidad, horasEvento) {
+  return {
+    precioExtraId: id,
+    inventarioId,
+    nombre,
+    cantidad,
+    tipoPrecio,
+    precio,
+    ...(tipoPrecio === 'por_hora' && { horas: horasEvento }),
+    subtotal: cobro({ tipoPrecio, precio }, horasEvento) * cantidad
+  };
+}
+
+// Una línea del detalle: el servicio, los objetos que incluye (sin costo) y sus unidades extra.
+// subtotal es solo el del servicio; cada extra trae el suyo
+function lineaDetalle(servicio, version, horasEvento, extras = []) {
   return {
     servicioId: servicio.id,
     nombre: servicio.nombre,
@@ -61,10 +89,20 @@ function lineaDetalle(servicio, version, horasEvento) {
     precio: version.precio,
     // desde cuándo rige ese precio (AAAA-MM-DD)
     vigenciaDesde: textoFecha(version.vigenciaDesde),
-    ...(porHora && { horas: horasEvento }),
-    subtotal: porHora ? version.precio * horasEvento : version.precio
+    ...(version.tipoPrecio === 'por_hora' && { horas: horasEvento }),
+    subtotal: cobro(version, horasEvento),
+    // Pendiente: lo que incluye no tiene versiones, así que se muestra lo que incluye hoy
+    incluye: (servicio.inventario ?? []).map(({ inventarioId, cantidad, inventario }) => ({
+      inventarioId, nombre: inventario.nombre, cantidad, reutilizable: inventario.reutilizable
+    })),
+    extras
   };
 }
+
+const totalDe = (detalles) => detalles.reduce(
+  (total, detalle) => total + detalle.subtotal + detalle.extras.reduce((suma, extra) => suma + extra.subtotal, 0),
+  0
+);
 
 // Solo se cotizan solicitudes registradas, con la fecha habilitada y que aún no son eventos confirmados
 function asegurarSolicitudCotizable(solicitud) {
@@ -111,6 +149,7 @@ export async function listarPorCotizar() {
           detalles: {
             select: {
               versionServicio: { select: { id: true, precio: true, tipoPrecio: true } },
+              extras: { select: { cantidad: true, precioExtra: { select: { inventarioId: true } } } },
               servicio: {
                 select: {
                   id: true,
@@ -141,6 +180,10 @@ export async function listarPorCotizar() {
         revisadoPor: conModificaciones.revisadoPor,
         revisadoEn: conModificaciones.revisadoEn,
         servicios: conModificaciones.detalles.map(({ servicio: { id, nombre } }) => ({ id, nombre })),
+        // unidades extra que tenía, para partir de ellas al corregirla
+        extras: conModificaciones.detalles.flatMap(({ servicio, extras }) => extras.map(({ cantidad, precioExtra }) => ({
+          servicioId: servicio.id, inventarioId: precioExtra.inventarioId, cantidad
+        }))),
         cambiosDePrecio: conModificaciones.detalles
           .filter(({ servicio, versionServicio }) => servicio.versiones[0] && servicio.versiones[0].id !== versionServicio.id)
           .map(({ servicio, versionServicio }) => textoCambioDePrecio(servicio.nombre, versionServicio, servicio.versiones[0]))
@@ -151,7 +194,7 @@ export async function listarPorCotizar() {
 
 // Servicios en el mismo orden pedido; todos deben existir, estar activos y tener precio vigente
 async function obtenerServiciosCotizables(ids) {
-  const servicios = await prisma.servicio.findMany({ where: { id: { in: ids } }, include: INCLUIR_SERVICIO });
+  const servicios = await prisma.servicio.findMany({ where: { id: { in: ids } }, include: INCLUIR_CON_INVENTARIO });
   const porId = new Map(servicios.map((servicio) => [servicio.id, servicio]));
 
   const inexistentes = ids.filter((id) => !porId.has(id));
@@ -173,9 +216,43 @@ async function obtenerServiciosCotizables(ids) {
   return ids.map((id) => porId.get(id));
 }
 
+// Unidades extra de cada servicio, con el precio extra de su versión vigente. Cada extra tiene que ser
+// de un servicio cotizado y de un objeto que ese servicio incluye y que tiene precio extra. Entre lo que
+// incluyen los servicios y los extras, de cada objeto no se pueden pedir más unidades que su stock
+// (es solo un tope: la disponibilidad para la fecha se revisa al reservar)
+function armarExtras(servicios, extras, horasEvento) {
+  const error = (texto) => Object.assign(new Error('Revisa los datos de la cotización.'), {
+    status: 400, detalles: { errores: { extras: texto } }
+  });
+  const porServicio = new Map(servicios.map((servicio) => [servicio.id, []]));
+  const necesarios = new Map();
+  const sumar = (inventarioId, inventario, cantidad) => {
+    const actual = necesarios.get(inventarioId) ?? { inventario, cantidad: 0 };
+    necesarios.set(inventarioId, { inventario, cantidad: actual.cantidad + cantidad });
+  };
+
+  for (const servicio of servicios) {
+    for (const { inventarioId, cantidad, inventario } of servicio.inventario) sumar(inventarioId, inventario, cantidad);
+  }
+  for (const { servicioId, inventarioId, cantidad } of extras) {
+    const servicio = servicios.find((s) => s.id === servicioId);
+    if (!servicio) throw error('Los extras tienen que ser de un servicio de la cotización.');
+    const objeto = servicio.inventario.find((o) => o.inventarioId === inventarioId);
+    const precioExtra = servicio.versiones[0].preciosExtra.find((p) => p.inventarioId === inventarioId);
+    if (!objeto || !precioExtra) throw error(`El servicio «${servicio.nombre}» no permite agregar extras de ese objeto.`);
+    porServicio.get(servicioId).push(lineaExtra(precioExtra, objeto.inventario.nombre, cantidad, horasEvento));
+    sumar(inventarioId, objeto.inventario, cantidad);
+  }
+
+  for (const { inventario, cantidad } of necesarios.values()) {
+    if (cantidad > inventario.stock) throw error(`De «${inventario.nombre}» se necesitan ${cantidad} y hay ${inventario.stock} en stock.`);
+  }
+  return porServicio;
+}
+
 // Detalle y total de la cotización con los precios vigentes del catálogo. No guarda nada.
 // Sin lista de servicios se usan los que tiene la solicitud (RF-02), pero con su precio vigente.
-export async function calcular({ solicitudId, servicios: servicioIds }) {
+export async function calcular({ solicitudId, servicios: servicioIds, extras = [] }) {
   const solicitud = await solicitudService.obtenerPorId(solicitudId);
   asegurarSolicitudCotizable(solicitud);
 
@@ -189,7 +266,8 @@ export async function calcular({ solicitudId, servicios: servicioIds }) {
 
   const horasEvento = horasDelEvento(solicitud.horaInicio, solicitud.horaFin);
   const servicios = await obtenerServiciosCotizables(ids);
-  const detalles = servicios.map((servicio) => lineaDetalle(servicio, servicio.versiones[0], horasEvento));
+  const extrasDe = armarExtras(servicios, extras, horasEvento);
+  const detalles = servicios.map((servicio) => lineaDetalle(servicio, servicio.versiones[0], horasEvento, extrasDe.get(servicio.id)));
 
   return {
     solicitud: {
@@ -202,7 +280,7 @@ export async function calcular({ solicitudId, servicios: servicioIds }) {
       horasEvento
     },
     detalles,
-    total: detalles.reduce((total, detalle) => total + detalle.subtotal, 0)
+    total: totalDe(detalles)
   };
 }
 
@@ -232,7 +310,12 @@ export function aRespuesta(cotizacion) {
       espacio: solicitud.espacio,
       requerimientosTecnicos: solicitud.requerimientosTecnicos
     },
-    detalles: detalles.map(({ servicio, versionServicio }) => lineaDetalle(servicio, versionServicio, horasEvento)),
+    detalles: detalles.map(({ servicio, versionServicio, extras }) => lineaDetalle(
+      servicio,
+      versionServicio,
+      horasEvento,
+      extras.map(({ precioExtra, cantidad }) => lineaExtra(precioExtra, precioExtra.inventario.nombre, cantidad, horasEvento))
+    )),
     // día en que el cliente la aceptó (AAAA-MM-DD), o null
     aceptadaEn: textoFecha(aceptadaEn)
   };
@@ -333,7 +416,11 @@ export async function crear(datos) {
     total: calculo.total,
     horasEvento: calculo.solicitud.horasEvento,
     detalles: {
-      create: calculo.detalles.map(({ servicioId, versionServicioId }) => ({ servicioId, versionServicioId }))
+      create: calculo.detalles.map(({ servicioId, versionServicioId, extras }) => ({
+        servicioId,
+        versionServicioId,
+        extras: { create: extras.map(({ precioExtraId, cantidad }) => ({ precioExtraId, cantidad })) }
+      }))
     }
   };
 

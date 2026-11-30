@@ -32,8 +32,12 @@ export function validarFiltros(req, res, next) {
   next();
 }
 
-// Para calcular o crear una cotización: { solicitudId, servicios?: [servicioId, ...] }
+const MAXIMO_EXTRAS = 50;
+const MAXIMO_CANTIDAD_EXTRA = 10000;
+
+// Para calcular o crear una cotización: { solicitudId, servicios?: [servicioId, ...], extras?: [...] }
 // Si no se manda la lista se usan los servicios de la solicitud; si se manda, no puede venir vacía.
+// extras son unidades extra de objetos de los servicios: [{ servicioId, inventarioId, cantidad }]
 export function validarCalculo(req, res, next) {
   const errores = {};
   const solicitudId = idPositivo(req.body.solicitudId);
@@ -50,11 +54,24 @@ export function validarCalculo(req, res, next) {
     else if (new Set(servicios).size !== servicios.length) errores.servicios = 'No se puede repetir un servicio.';
   }
 
+  const extras = req.body.extras ?? [];
+  const clave = (extra) => `${Number(extra.servicioId)}-${Number(extra.inventarioId)}`;
+  if (!Array.isArray(extras)) errores.extras = 'Indica las unidades extra.';
+  else if (extras.length > MAXIMO_EXTRAS) errores.extras = `No se pueden agregar más de ${MAXIMO_EXTRAS} extras.`;
+  else if (extras.some((extra) => !idPositivo(extra?.servicioId) || !idPositivo(extra?.inventarioId))) errores.extras = 'Hay extras con un identificador inválido.';
+  else if (extras.some((extra) => !idPositivo(extra.cantidad) || Number(extra.cantidad) > MAXIMO_CANTIDAD_EXTRA)) {
+    errores.extras = `Cada cantidad extra debe ser un número entero entre 1 y ${MAXIMO_CANTIDAD_EXTRA}.`;
+  } else if (new Set(extras.map(clave)).size !== extras.length) errores.extras = 'Un objeto extra está repetido en el mismo servicio.';
+
   if (Object.keys(errores).length) {
     return res.status(400).json({ message: 'Revisa los datos de la cotización.', errores });
   }
 
-  req.body = { solicitudId, servicios };
+  req.body = {
+    solicitudId,
+    servicios,
+    extras: extras.map((extra) => ({ servicioId: Number(extra.servicioId), inventarioId: Number(extra.inventarioId), cantidad: Number(extra.cantidad) }))
+  };
   next();
 }
 

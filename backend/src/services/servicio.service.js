@@ -11,10 +11,15 @@ export const INCLUIR_SERVICIO = {
   }
 };
 
-// En este archivo el servicio también trae los objetos del inventario que incluye.
-// Los demás (solicitudes, cotizaciones, cambios) siguen usando INCLUIR_SERVICIO
-const INCLUIR_CON_INVENTARIO = {
+// El servicio con los objetos del inventario que incluye y los precios extra de su versión activa.
+// Lo usan las pantallas de servicios, cambios de precio y cotizar; las solicitudes y las cotizaciones
+// guardadas siguen usando INCLUIR_SERVICIO
+export const INCLUIR_CON_INVENTARIO = {
   ...INCLUIR_SERVICIO,
+  versiones: {
+    ...INCLUIR_SERVICIO.versiones,
+    include: { preciosExtra: { select: { id: true, inventarioId: true, tipoPrecio: true, precio: true } } }
+  },
   inventario: {
     include: { inventario: { select: { nombre: true, categoria: true, stock: true, reutilizable: true } } },
     orderBy: { inventario: { nombre: 'asc' } }
@@ -22,15 +27,22 @@ const INCLUIR_CON_INVENTARIO = {
 };
 
 // El precio, su modalidad y su vigencia pertenecen a la versión activa.
+// Con INCLUIR_CON_INVENTARIO cada objeto de incluye trae su precio extra (o null si no tiene)
 export function aRespuesta(servicio) {
-  const [versionActiva] = servicio.versiones || [];
+  const [version] = servicio.versiones || [];
   const { versiones, inventario, ...datosServicio } = servicio;
+  const { preciosExtra = [], ...versionActiva } = version || {};
+  const extraDe = new Map(preciosExtra.map(({ inventarioId, tipoPrecio, precio }) => [inventarioId, { tipoPrecio, precio }]));
   return {
     ...datosServicio,
-    versionActiva: versionActiva || null,
-    // incluye solo viene cuando se pidió con INCLUIR_CON_INVENTARIO
+    versionActiva: version ? versionActiva : null,
     ...(inventario && {
-      incluye: inventario.map(({ inventarioId, cantidad, inventario: objeto }) => ({ inventarioId, cantidad, ...objeto }))
+      incluye: inventario.map(({ inventarioId, cantidad, inventario: objeto }) => ({
+        inventarioId,
+        cantidad,
+        ...objeto,
+        precioExtra: extraDe.get(inventarioId) || null
+      }))
     })
   };
 }
@@ -97,12 +109,19 @@ export async function crear(datos) {
   await asegurarObjetos(items);
   const vigenciaDesde = fechaActual();
 
+  // Un servicio nuevo queda vigente al crearlo (RF-06), así que sus precios extra van directo a su primera versión
   const servicio = await prisma.$transaction(async (transaction) => {
     const creado = await transaction.servicio.create({ data: datosServicio });
-    await transaction.versionServicio.create({
+    const version = await transaction.versionServicio.create({
       data: { servicioId: creado.id, tipoPrecio, precio, estado: 'activo', vigenciaDesde }
     });
-    await transaction.servicioInventario.createMany({ data: conServicio(items, creado.id) });
+    await transaction.servicioInventario.createMany({
+      data: items.map(({ inventarioId, cantidad }) => ({ inventarioId, cantidad, servicioId: creado.id }))
+    });
+    await transaction.precioExtra.createMany({
+      data: items.filter((item) => item.precioExtra)
+        .map(({ inventarioId, precioExtra }) => ({ ...precioExtra, inventarioId, versionServicioId: version.id }))
+    });
     return transaction.servicio.findUnique({
       where: { id: creado.id },
       include: INCLUIR_CON_INVENTARIO
