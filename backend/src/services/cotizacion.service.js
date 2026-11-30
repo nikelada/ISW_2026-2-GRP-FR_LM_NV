@@ -94,6 +94,8 @@ function lineaDetalle(servicio, version, horasEvento, extras = []) {
     precio: version.precio,
     // desde cuándo rige ese precio (AAAA-MM-DD)
     vigenciaDesde: textoFecha(version.vigenciaDesde),
+    // hasta cuándo rigió, si ya la reemplazó otra versión (null si sigue vigente)
+    vigenciaHasta: textoFecha(version.vigenciaHasta),
     ...(version.tipoPrecio === 'por_hora' && { horas: horasEvento }),
     subtotal: cobro(version, horasEvento),
     // lo que incluye esa versión del servicio, sin costo

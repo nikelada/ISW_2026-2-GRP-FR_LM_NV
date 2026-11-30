@@ -16,6 +16,62 @@ import { formatearFecha, formatearHorario } from '../utils/fechas.js';
 import { esProduccion } from '../utils/roles.js';
 
 const fechaHora = (valor) => new Date(valor).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' });
+const pesos = (monto) => `$${Number(monto).toLocaleString('es-CL')}`;
+// AAAA-MM-DD (o fecha ISO) a dd-mm-aaaa
+const fechaCorta = (valor) => String(valor).slice(0, 10).split('-').reverse().join('-');
+const textoCobro = ({ precio, tipoPrecio, horas }) => (tipoPrecio === 'por_hora' ? `${pesos(precio)} por hora${horas !== undefined ? ` × ${horas} h` : ''}` : `${pesos(precio)} fijo`);
+const textoVersion = ({ vigenciaDesde, vigenciaHasta }) => (vigenciaDesde ? `Versión del ${fechaCorta(vigenciaDesde)}${vigenciaHasta ? `, reemplazada el ${fechaCorta(vigenciaHasta)}` : ''}` : null);
+
+// Servicios del registro (Lucas, RF-06 y RF-07). Con cotización: lo cotizado, con la versión de cada servicio, lo que
+// incluía y sus unidades extra. Sin cotización: los servicios de la solicitud con el precio que tenían al agregarlos
+function ServiciosRegistro({ registro: r }) {
+  const detalles = r.cotizacion?.detalles;
+  if (detalles?.length) {
+    return (
+      <section className="mb-4 border-t border-stone-200 pt-4 text-sm" aria-label="Servicios cotizados">
+        <Antetitulo className="mb-1">Servicios cotizados</Antetitulo>
+        <ul className="grid gap-2.5">
+          {detalles.map((d) => {
+            const incluidos = (d.incluye || []).filter((objeto) => objeto.cantidad > 0);
+            return (
+              <li key={d.servicioId} className="grid gap-0.5">
+                <p className="flex justify-between gap-3"><strong>{d.nombre}</strong><span className="whitespace-nowrap">{pesos(d.subtotal)}</span></p>
+                <small className="text-stone-500">{textoCobro(d)}{textoVersion(d) ? ` · ${textoVersion(d)}` : ''}</small>
+                {incluidos.length > 0 && (
+                  <small className="text-stone-500">
+                    Incluía: {incluidos.map((objeto) => `${objeto.nombre} × ${objeto.cantidad}${objeto.eliminado ? ' (eliminado del inventario)' : ''}`).join(', ')}
+                  </small>
+                )}
+                {(d.extras || []).map((extra) => (
+                  <p key={extra.objetoVersionId ?? extra.inventarioId} className="flex justify-between gap-3 text-stone-600">
+                    <span>{extra.nombre} extra × {extra.cantidad} <small className="text-stone-500">· {textoCobro(extra)}</small></span>
+                    <span className="whitespace-nowrap">{pesos(extra.subtotal)}</span>
+                  </p>
+                ))}
+                {!(d.extras || []).length && <small className="text-stone-500">Sin extras.</small>}
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    );
+  }
+  if (!r.servicios.length) return null;
+  return (
+    <section className="mb-4 border-t border-stone-200 pt-4 text-sm" aria-label="Servicios adicionales">
+      <Antetitulo className="mb-1">Servicios adicionales</Antetitulo>
+      <p className="mb-2 text-xs text-stone-500">Aún sin cotización: precio que tenía cada servicio al agregarlo a la solicitud.</p>
+      <ul className="grid gap-1.5">
+        {r.servicios.map((s) => (
+          <li key={s.id} className="grid">
+            <strong>{s.nombre}</strong>
+            {s.versionServicio && <small className="text-stone-500">{textoCobro(s.versionServicio)}{textoVersion(s.versionServicio) ? ` · ${textoVersion(s.versionServicio)}` : ''}</small>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 // Estados de la cotización, con los mismos textos que en Cotizaciones
 const RESULTADOS_COTIZACION = {
@@ -187,9 +243,9 @@ function DetalleRegistro({ registro: r }) {
         ['Cantidad de personas', r.cantidadPersonas ?? '—'],
         ['Lugar', r.espacio ? textoEspacio(r.espacio) : r.lugar || '—'],
         ['Requerimientos técnicos', r.requerimientosTecnicos || '—'],
-        ['Servicios adicionales', r.servicios.length ? r.servicios.map((s) => s.nombre).join('\n') : '—'],
         ['Registrada', fechaHora(r.createdAt)]
       ]} />
+      <ServiciosRegistro registro={r} />
       {r.cotizacion && (
         <section className="mb-4 border-t border-stone-200 pt-4 text-sm" aria-label="Resultado de la cotización">
           <div className="flex items-center justify-between gap-3">
